@@ -251,11 +251,12 @@ struct Sidebar: View {
 struct PieLogo: View {
   var body: some View {
     ZStack {
+      // Same drawing as the app icon: a ring, six items, the top right one selected.
       ForEach(0..<6) { i in
-        Circle().fill(Theme.accent.opacity(i == 0 ? 1 : 0.45)).frame(width: 6, height: 6)
-          .offset(y: -8).rotationEffect(.degrees(Double(i) * 60))
+        Circle().fill(i == 1 ? Theme.accent : Theme.dim.opacity(0.6)).frame(width: i == 1 ? 6.5 : 5, height: i == 1 ? 6.5 : 5)
+          .offset(y: -8.5).rotationEffect(.degrees(Double(i) * 60))
       }
-      Circle().fill(Theme.accent).frame(width: 7, height: 7)
+      Circle().strokeBorder(Theme.accent, lineWidth: 1.6).frame(width: 8, height: 8)
     }
   }
 }

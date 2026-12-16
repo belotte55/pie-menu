@@ -186,9 +186,31 @@ final class AppController: NSObject, NSApplicationDelegate {
 
   // MARK: Menu bar icon
 
+  /// The app icon reduced to a template: a ring, six items around it, the selected one solid.
+  static let menuBarIcon: NSImage = {
+    let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+      let c = CGPoint(x: 9, y: 9)
+      for i in 0..<6 {
+        let a = CGFloat.pi / 2 - CGFloat(i) * .pi / 3
+        let p = CGPoint(x: c.x + 6.6 * cos(a), y: c.y + 6.6 * sin(a))
+        NSColor.black.withAlphaComponent(i == 1 ? 1 : 0.4).setFill()
+        let r: CGFloat = i == 1 ? 2.3 : 1.7
+        NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)).fill()
+      }
+      NSColor.black.setStroke()
+      let ring = NSBezierPath(ovalIn: NSRect(x: c.x - 2.8, y: c.y - 2.8, width: 5.6, height: 5.6))
+      ring.lineWidth = 1.5
+      ring.stroke()
+      return true
+    }
+    img.isTemplate = true
+    img.accessibilityDescription = "PieMenu"
+    return img
+  }()
+
   private func setUpStatusItem() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "PieMenu")
+    item.button?.image = Self.menuBarIcon
     let m = NSMenu()
     m.addItem(withTitle: "Modifier les menus…", action: #selector(openSettings), keyEquivalent: ",").target = self
     m.addItem(withTitle: "Afficher le fichier de configuration", action: #selector(revealFolder), keyEquivalent: "").target = self
