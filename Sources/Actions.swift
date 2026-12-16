@@ -16,14 +16,31 @@ final class Executor {
   func run(_ actions: [Action]) async {
     let fake = dryRun || app.testMode
     var skipped: [String] = []
+    // "Coller du texte" goes through the clipboard: put back what was there once it is pasted.
+    var clipboard: [NSPasteboardItem]?
     for action in actions {
       let type = action["type"] as? String ?? ""
       NSLog("PieMenu: \(fake && !Self.uiOnly.contains(type) ? "[dry-run] " : "")\(type) \(summary(action))")
       if fake && !Self.uiOnly.contains(type) { skipped.append(describe(action)); continue }
+      if type == "set-clipboard" && clipboard == nil { clipboard = Self.copyClipboard() }
       await perform(type, action)
     }
     app.inhibitShortcuts = false
+    let types = actions.map { $0["type"] as? String ?? "" }
+    if let clipboard, let i = types.firstIndex(of: "set-clipboard"), types[i...].contains("simulate-hotkey") {
+      await sleep(ms: 500)  // let the target app read the pasted text first
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.writeObjects(clipboard)
+    }
     if app.testMode && !skipped.isEmpty { notify("Mode test : rien n'a été exécuté", skipped.joined(separator: "\n")) }
+  }
+
+  private static func copyClipboard() -> [NSPasteboardItem] {
+    (NSPasteboard.general.pasteboardItems ?? []).map { item in
+      let copy = NSPasteboardItem()
+      for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
+      return copy
+    }
   }
 
   /// What an action would have done, for the test mode notification.
@@ -64,10 +81,10 @@ final class Executor {
       await executeCommand(a["command"] as? String ?? "", detached: a["detached"] as? Bool ?? true)
     case "open-file":
       let path = NSString(string: a["path"] as? String ?? "").expandingTildeInPath
-      if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { notify("Cannot open file", path) }
+      if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { notify("Impossible d'ouvrir le fichier", path) }
     case "open-uri":
       let s = a["uri"] as? String ?? ""
-      if let url = URL(string: s), NSWorkspace.shared.open(url) {} else { notify("Cannot open URI", s) }
+      if let url = URL(string: s), NSWorkspace.shared.open(url) {} else { notify("Impossible d'ouvrir le lien", s) }
     case "set-clipboard":
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(a["text"] as? String ?? "", forType: .string)
@@ -114,12 +131,12 @@ final class Executor {
         errPipe.fileHandleForReading.readabilityHandler = nil
         if proc.terminationStatus != 0 {
           let msg = stderr.text
-          DispatchQueue.main.async { notify("Command failed (\(proc.terminationStatus))", msg.isEmpty ? command : msg) }
+          DispatchQueue.main.async { notify("La commande a échoué (\(proc.terminationStatus))", msg.isEmpty ? command : msg) }
         }
         if !detached { done.resume() }
       }
       do { try p.run() } catch {
-        notify("Command failed", error.localizedDescription)
+        notify("La commande a échoué", error.localizedDescription)
         done.resume(); return
       }
       if detached { done.resume() }
@@ -140,14 +157,14 @@ final class Executor {
 
   private func simulate(_ events: [KeyEvent]) async {
     guard AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) else {
-      notify("Accessibility permission needed", "Allow PieMenu in System Settings › Privacy & Security › Accessibility.")
+      notify("Autorisation Accessibilité requise", "Autorisez PieMenu dans Réglages Système › Confidentialité et sécurité › Accessibilité.")
       return
     }
     // Resolve every key first so an unknown key name aborts before anything is pressed.
     var codes: [UInt16] = []
     for e in events {
       guard let code = macKeyCodes[e.name.lowercased()] else {
-        notify("Unknown key", e.name); return
+        notify("Touche inconnue", e.name); return
       }
       codes.append(code)
     }
@@ -160,8 +177,16 @@ final class Executor {
       let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: e.down)
       ev?.flags = modifierFlags
       ev?.post(tap: .cghidEventTap)
+      if Self.modifierFlag[code] != nil { if e.down { heldModifiers.insert(code) } else { heldModifiers.remove(code) } }
     }
+    // A macro that ends with a modifier still down would leave it stuck for later keys.
+    for code in heldModifiers {
+      CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap)
+    }
+    heldModifiers = []
+    modifierFlags = []
   }
+  private var heldModifiers = Set<UInt16>()
 
   private static let modifierFlag: [UInt16: CGEventFlags] = [
     0x37: .maskCommand, 0x36: .maskCommand, 0x38: .maskShift, 0x3C: .maskShift,
@@ -179,7 +204,7 @@ final class Executor {
     let match = NSWorkspace.shared.runningApplications.first {
       ($0.localizedName ?? "").range(of: pattern, options: isRegex ? .regularExpression : .caseInsensitive) != nil
     }
-    if let match { match.activate() } else { notify("No window found", name) }
+    if let match { match.activate() } else { notify("Aucune app trouvée", name) }
   }
 
   private func sendTCP(host: String, port: UInt16, message: String) {
@@ -187,17 +212,17 @@ final class Executor {
     let c = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
     c.start(queue: .global())
     c.send(content: Data(message.utf8), completion: .contentProcessed { err in
-      if let err { DispatchQueue.main.async { notify("TCP message failed", "\(err)") } }
+      if let err { DispatchQueue.main.async { notify("Échec du message TCP", "\(err)") } }
       c.cancel()
     })
   }
 
   private func sendWebSocket(url: String, message: String) {
-    guard let u = URL(string: url) else { notify("Invalid WebSocket URL", url); return }
+    guard let u = URL(string: url) else { notify("URL WebSocket invalide", url); return }
     let task = URLSession.shared.webSocketTask(with: u)
     task.resume()
     task.send(.string(message)) { err in
-      if let err { DispatchQueue.main.async { notify("WebSocket message failed", "\(err)") } }
+      if let err { DispatchQueue.main.async { notify("Échec du message WebSocket", "\(err)") } }
       task.cancel(with: .normalClosure, reason: nil)
     }
   }

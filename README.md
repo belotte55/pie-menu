@@ -19,8 +19,8 @@ curl -L https://github.com/belotte55/pie-menu/releases/latest/download/PieMenu.z
 ```
 
 The app checks for a newer release at launch and every day, and installs it from its menu bar icon
-(or the version number at the bottom of the editor). macOS asks for Accessibility again after each
-update, since the app is ad-hoc signed.
+(or the version number at the bottom of the editor). Releases are signed with a fixed self-signed
+certificate, so the Accessibility permission survives updates.
 
 ## Build and release
 
@@ -58,7 +58,10 @@ workflow is shown read-only and kept as is.
 - Sound themes (no pitch variation).
 
 Hotkey, macro and text items need Accessibility permission (macOS asks on first use).
-The app is ad-hoc signed, so macOS asks again after each rebuild.
+`build.sh` signs with the "PieMenu Signing" certificate from `~/Library/Keychains/piemenu-signing.keychain-db`
+(passwordless, release machine only); without it the app is signed ad hoc and macOS asks again after each rebuild.
+To create it: a self-signed certificate with the codeSigning extended key usage, imported with
+`security import id.p12 -k <keychain> -T /usr/bin/codesign`. A new certificate means one more Accessibility prompt.
 
 ## Not supported
 

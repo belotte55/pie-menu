@@ -28,5 +28,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP"
+# A fixed certificate keeps the same code identity across versions, so macOS keeps the Accessibility
+# permission after updates. It lives in its own passwordless keychain (created once, see README);
+# without it the app is signed ad hoc and macOS asks again after each build.
+KEYCHAIN="$HOME/Library/Keychains/piemenu-signing.keychain-db"
+if [ -f "$KEYCHAIN" ]; then
+  security unlock-keychain -p "" "$KEYCHAIN"
+  codesign --force --sign "PieMenu Signing" --keychain "$KEYCHAIN" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 echo "built $APP"

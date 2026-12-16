@@ -57,7 +57,19 @@ final class EditorWindow: NSObject, NSWindowDelegate {
     }
   }
 
+  /// The file changed outside the editor (by hand, another tool): take it instead of overwriting it.
+  private func reloadIfChangedOnDisk() {
+    guard let disk = try? Data(contentsOf: configFile), disk != saved,
+          let obj = try? JSONSerialization.jsonObject(with: disk) as? [String: Any] else { return }
+    window.undoManager?.removeAllActions()
+    state.replace(ConfigDocument(obj))
+    saved = state.doc.data
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) { reloadIfChangedOnDisk() }
+
   func save() {
+    reloadIfChangedOnDisk()
     state.doc.followRenames()
     let data = state.doc.data
     guard data != saved else { state.saved = true; return }
@@ -98,7 +110,7 @@ final class EditorWindow: NSObject, NSWindowDelegate {
     guard panel.runModal() == .OK, let url = panel.url else { return }
     guard let obj = (try? Data(contentsOf: url)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
           let menus = configSection(obj, "menus"), menus["menus"] is [[String: Any]]
-    else { return notify("Import impossible", "(url.lastPathComponent) n'est ni un export PieMenu ni un menus.json de Kando.") }
+    else { return notify("Import impossible", "\(url.lastPathComponent) n'est ni un export PieMenu ni un menus.json de Kando.") }
     var doc = state.doc.json
     doc["menus"] = menus
     if obj["piemenuExport"] != nil, let config = obj["config"] { doc["config"] = config }
@@ -210,6 +222,10 @@ enum EditorSnapshots {
     check((try? Data(contentsOf: configFile)) == original && w.state.doc.menus[0].root.name != "Renamed", "undo restores the file")
     w.window.undoManager?.redo()
     check((try? Data(contentsOf: configFile)) == edited && w.state.doc.menus[0].root.name == "Renamed", "redo reapplies")
+    try! String(decoding: edited, as: UTF8.self).replacingOccurrences(of: "Renamed", with: "Outside").write(to: configFile, atomically: true, encoding: .utf8)
+    w.save()
+    check(w.state.doc.menus[0].root.name == "Outside" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Outside"),
+          "a change made outside the editor is kept")
     w.window.close()
   }
 

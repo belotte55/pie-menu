@@ -122,7 +122,10 @@ final class Overlay {
         panel.animator().alphaValue = 0
       }, completionHandler: { done.resume() })
     }
-    if closing { panel.orderOut(nil); levels = []; view.refresh(animated: false) }  // unless show() reopened it meanwhile
+    if closing {  // unless show() reopened it meanwhile
+      panel.orderOut(nil); levels = []; view.refresh(animated: false)
+      app.reloadIfChanged()  // a save made while the menu was open
+    }
   }
 
   func popLevel() {

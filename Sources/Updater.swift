@@ -67,7 +67,8 @@ enum Updater {
       // Swap the bundles once this process has quit, then relaunch.
       let script = """
         while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
-        rm -rf "$1.old" && mv "$1" "$1.old" && mv "$2" "$1" && rm -rf "$1.old"
+        rm -rf "$1.old" && mv "$1" "$1.old" || exit 1
+        if mv "$2" "$1"; then rm -rf "$1.old"; else mv "$1.old" "$1"; fi
         open "$1"
         """
       let p = Process()

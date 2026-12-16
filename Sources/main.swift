@@ -30,9 +30,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     installHotKeyHandler()
     ensureConfigFile()
     reloadIfChanged()
-    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-      MainActor.assumeIsolated { self.reloadIfChanged() }
-    }
+    watchConfigFolder()
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
 
     let args = CommandLine.arguments
@@ -71,8 +69,20 @@ final class AppController: NSObject, NSApplicationDelegate {
       registerHotKeys()
       NSLog("PieMenu: loaded \(menus.count) menus")
     } catch {
-      notify("Cannot read \(configFile.lastPathComponent)", error.localizedDescription)  // keep the previous menus
+      notify("Impossible de lire \(configFile.lastPathComponent)", error.localizedDescription)  // keep the previous menus
     }
+  }
+
+  /// Saves replace the file (atomic writes), so the folder is watched rather than the file.
+  private var watcher: DispatchSourceFileSystemObject?
+  private func watchConfigFolder() {
+    let fd = open(configFile.deletingLastPathComponent().path, O_EVTONLY)
+    guard fd >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+    source.setEventHandler { MainActor.assumeIsolated { self.reloadIfChanged() } }
+    source.setCancelHandler { close(fd) }
+    source.resume()
+    watcher = source
   }
 
   // MARK: Global shortcuts (Carbon hot keys need no Accessibility permission)
@@ -101,14 +111,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     var seen = Set<String>()
     for (index, menu) in menus.enumerated() where !menu.shortcut.isEmpty && seen.insert(menu.shortcut).inserted {
       guard let (code, mods) = parseAccelerator(menu.shortcut) else {
-        notify("Unknown shortcut", "\(menu.shortcut) (menu \(menu.root.name))"); continue
+        notify("Raccourci inconnu", "\(menu.shortcut) (menu \(menu.root.name))"); continue
       }
       var ref: EventHotKeyRef?
       let id = UInt32(hotKeys.count + 1)
       let status = RegisterEventHotKey(UInt32(code), mods, EventHotKeyID(signature: OSType(0x5049_454D), id: id),
                                        GetApplicationEventTarget(), 0, &ref)
       if status == noErr, let ref { hotKeys.append(ref); hotKeyMenus[id] = index }
-      else { notify("Shortcut unavailable", "\(menu.shortcut) is already taken (error \(status))") }
+      else { notify("Raccourci indisponible", "\(menu.shortcut) est déjà utilisé (erreur \(status))") }
     }
   }
 
@@ -150,7 +160,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
   func openMenu(named name: String) {
     guard let menu = menus.first(where: { $0.root.name == name }) else {
-      return notify("Menu not found", name)
+      return notify("Menu introuvable", name)
     }
     if overlay.isVisible { overlay.replace(with: menu) } else { overlay.show(menu) }
   }
@@ -194,7 +204,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     do {
       if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
       else { try SMAppService.mainApp.register() }
-    } catch { notify("Open at login", error.localizedDescription) }
+    } catch { notify("Ouverture au démarrage", error.localizedDescription) }
     sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
   }
 }

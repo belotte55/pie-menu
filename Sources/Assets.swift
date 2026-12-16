@@ -28,7 +28,7 @@ func ensureConfigFile() {
     try FileManager.default.createDirectory(at: configFile.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]).write(to: configFile, options: .atomic)
   } catch {
-    notify("Cannot create (configFile.path)", error.localizedDescription)
+    notify("Impossible de créer \(configFile.path)", error.localizedDescription)
   }
 }
 
