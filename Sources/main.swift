@@ -1,0 +1,179 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import UserNotifications
+
+// PieMenu: a native macOS stand-in for Kando that reads Kando's own menus.json/config.json.
+// Flags (for testing): --open <menu name>   opens that menu right away
+//                      --selftest           scripted run, writes snapshots, then quits
+// Env: PIEMENU_DRY_RUN=1 logs actions instead of running them.
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+  private(set) var menus: [Menu] = []
+  private(set) var settings = Settings()
+  lazy var overlay = Overlay(app: self)
+  lazy var executor = Executor(app: self)
+  let sounds = Sounds()
+  var inhibitShortcuts = false
+
+  private let menusURL = kandoDir.appendingPathComponent("menus.json")
+  private let configURL = kandoDir.appendingPathComponent("config.json")
+  private var loadedStamp: [Date?] = []
+  private var hotKeys: [EventHotKeyRef] = []
+  private var hotKeyMenus: [UInt32: Int] = [:]
+  private var statusItem: NSStatusItem?
+
+  func applicationDidFinishLaunching(_ note: Notification) {
+    installHotKeyHandler()
+    reloadIfChanged()
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+      MainActor.assumeIsolated { self.reloadIfChanged() }
+    }
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+
+    let args = CommandLine.arguments
+    if args.contains("--selftest") { return SelfTest.run(self) }
+    setUpStatusItem()
+    // Commands run by PieMenu (e.g. `shortcuts run` sending keystrokes) inherit its Accessibility
+    // permission, like they did with Kando: ask for it up front instead of at first failure.
+    if !dryRun {
+      _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+    }
+    if let i = args.firstIndex(of: "--open"), i + 1 < args.count { openMenu(named: args[i + 1]) }
+  }
+
+  // MARK: Loading
+
+  private func modified(_ url: URL) -> Date? {
+    (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+  }
+
+  func reloadIfChanged() {
+    let stamp = [modified(menusURL), modified(configURL)]
+    guard stamp != loadedStamp, !overlay.isVisible else { return }
+    loadedStamp = stamp
+    settings = Settings(contentsOf: configURL)
+    sounds.load(theme: settings.soundTheme, volume: settings.soundVolume)
+    do {
+      menus = try loadMenus(from: menusURL)
+      Icons.clearCache()
+      registerHotKeys()
+      NSLog("PieMenu: loaded \(menus.count) menus")
+    } catch {
+      notify("Cannot read menus.json", error.localizedDescription)  // keep the previous menus
+    }
+  }
+
+  // MARK: Global shortcuts (Carbon hot keys need no Accessibility permission)
+
+  private func installHotKeyHandler() {
+    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+      var id = EventHotKeyID()
+      GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                        nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+      MainActor.assumeIsolated { (NSApp.delegate as? AppController)?.hotKeyPressed(id.id) }
+      return noErr
+    }, 1, &spec, nil, nil)
+  }
+
+  private func registerHotKeys() {
+    hotKeys.forEach { UnregisterEventHotKey($0) }
+    hotKeys = []
+    hotKeyMenus = [:]
+    var seen = Set<String>()
+    for (index, menu) in menus.enumerated() where !menu.shortcut.isEmpty && seen.insert(menu.shortcut).inserted {
+      guard let (code, mods) = parseAccelerator(menu.shortcut) else {
+        notify("Unknown shortcut", "\(menu.shortcut) (menu \(menu.root.name))"); continue
+      }
+      var ref: EventHotKeyRef?
+      let id = UInt32(hotKeys.count + 1)
+      let status = RegisterEventHotKey(UInt32(code), mods, EventHotKeyID(signature: OSType(0x5049_454D), id: id),
+                                       GetApplicationEventTarget(), 0, &ref)
+      if status == noErr, let ref { hotKeys.append(ref); hotKeyMenus[id] = index }
+      else { notify("Shortcut unavailable", "\(menu.shortcut) is already taken (error \(status))") }
+    }
+  }
+
+  private func hotKeyPressed(_ id: UInt32) {
+    guard !inhibitShortcuts, let i = hotKeyMenus[id] else { return }
+    if overlay.isVisible { Task { await overlay.close() }; return }  // pressing the shortcut again closes
+    reloadIfChanged()
+    if i < menus.count { overlay.show(menus[i]) }
+  }
+
+  /// Electron accelerator ("CommandOrControl+Shift+K", "F13") -> Carbon key code + modifiers.
+  func parseAccelerator(_ s: String) -> (UInt16, UInt32)? {
+    var parts = s.split(separator: "+").map { String($0) }
+    guard let key = parts.popLast() else { return nil }
+    var mods: UInt32 = 0
+    for p in parts {
+      switch p.lowercased() {
+      case "commandorcontrol", "cmdorctrl", "command", "cmd", "meta", "super": mods |= UInt32(cmdKey)
+      case "control", "ctrl": mods |= UInt32(controlKey)
+      case "alt", "option", "altgr": mods |= UInt32(optionKey)
+      case "shift": mods |= UInt32(shiftKey)
+      default: return nil
+      }
+    }
+    let k = key.lowercased()
+    let aliases = ["up": "arrowup", "down": "arrowdown", "left": "arrowleft", "right": "arrowright",
+                   "esc": "escape", "return": "enter", "plus": "equal", "-": "minus", "=": "equal",
+                   ",": "comma", ".": "period", "/": "slash", ";": "semicolon", "'": "quote",
+                   "§": "intlbackslash", "±": "intlbackslash",  // ISO key left of 1 (kVK_ISO_Section)
+                   "[": "bracketleft", "]": "bracketright", "\\": "backslash", "`": "backquote"]
+    let name = k.count == 1 && k.first!.isLetter ? "key" + k
+      : k.count == 1 && k.first!.isNumber ? "digit" + k
+      : aliases[k] ?? k
+    return macKeyCodes[name].map { ($0, mods) }
+  }
+
+  // MARK: Used by actions
+
+  func openMenu(named name: String) {
+    guard let menu = menus.first(where: { $0.root.name == name }) else {
+      return notify("Menu not found", name)
+    }
+    if overlay.isVisible { overlay.replace(with: menu) } else { overlay.show(menu) }
+  }
+
+  @objc func openSettings() {
+    NSWorkspace.shared.open([menusURL], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+                            configuration: NSWorkspace.OpenConfiguration())
+  }
+
+  // MARK: Menu bar icon
+
+  private func setUpStatusItem() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "PieMenu")
+    let m = NSMenu()
+    m.addItem(withTitle: "Edit menus.json", action: #selector(openSettings), keyEquivalent: "").target = self
+    m.addItem(withTitle: "Reveal Kando folder", action: #selector(revealFolder), keyEquivalent: "").target = self
+    let login = m.addItem(withTitle: "Open at login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+    login.target = self
+    login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    m.addItem(.separator())
+    m.addItem(withTitle: "Quit PieMenu", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    item.menu = m
+    statusItem = item
+  }
+
+  @objc private func revealFolder() { NSWorkspace.shared.activateFileViewerSelecting([menusURL]) }
+
+  @objc private func toggleLogin(_ sender: NSMenuItem) {
+    do {
+      if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+      else { try SMAppService.mainApp.register() }
+    } catch { notify("Open at login", error.localizedDescription) }
+    sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
+  }
+}
+
+MainActor.assumeIsolated {
+  let controller = AppController()
+  NSApplication.shared.delegate = controller
+  NSApplication.shared.setActivationPolicy(.accessory)
+  NSApplication.shared.run()
+}

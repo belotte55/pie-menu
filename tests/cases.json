@@ -1,0 +1,13 @@
+[
+ {"angles":[90,150,225,300,360],"parent":null},
+ {"angles":[null,null,null],"parent":null},
+ {"angles":[null,null,null,null,null,null,null],"parent":null},
+ {"angles":[null,null,null],"parent":135},
+ {"angles":[null,null],"parent":0},
+ {"angles":[null,90,null,null],"parent":200},
+ {"angles":[45,null,270,null],"parent":180},
+ {"angles":[300,null,null],"parent":45.5},
+ {"angles":[0,0,180,null],"parent":null},
+ {"angles":[null],"parent":30},
+ {"angles":[720,10,null],"parent":null}
+]

@@ -1,0 +1,207 @@
+import AppKit
+import ApplicationServices
+import Network
+import UserNotifications
+
+// Runs Kando workflow actions (src/main/actions/*). With PIEMENU_DRY_RUN=1 every action
+// is only logged, which is how this app is tested without touching real commands.
+
+let dryRun = ProcessInfo.processInfo.environment["PIEMENU_DRY_RUN"] == "1"
+
+@MainActor
+final class Executor {
+  unowned let app: AppController
+  init(app: AppController) { self.app = app }
+
+  func run(_ actions: [Action]) async {
+    for action in actions {
+      let type = action["type"] as? String ?? ""
+      NSLog("PieMenu: \(dryRun && !Self.uiOnly.contains(type) ? "[dry-run] " : "")\(type) \(summary(action))")
+      if dryRun && !Self.uiOnly.contains(type) { continue }
+      await perform(type, action)
+    }
+    app.inhibitShortcuts = false
+  }
+
+  // Actions that only drive the menu itself; they still run in dry-run mode.
+  private static let uiOnly: Set<String> = ["close-menu", "close-submenu", "open-menu", "delay", "inhibit-shortcuts"]
+
+  private func summary(_ a: Action) -> String {
+    a.filter { $0.key != "type" }.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+  }
+
+  private func perform(_ type: String, _ a: Action) async {
+    switch type {
+    case "close-menu":
+      await app.overlay.close()
+    case "close-submenu":
+      app.overlay.popLevel()
+    case "delay":
+      await sleep(ms: (a["duration"] as? Double ?? 1) * 1000)
+    case "inhibit-shortcuts":
+      app.inhibitShortcuts = true
+    case "open-menu":
+      app.openMenu(named: a["menu"] as? String ?? "")
+    case "open-settings":
+      app.openSettings()
+    case "execute-command":
+      await executeCommand(a["command"] as? String ?? "", detached: a["detached"] as? Bool ?? true)
+    case "open-file":
+      let path = NSString(string: a["path"] as? String ?? "").expandingTildeInPath
+      if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { notify("Cannot open file", path) }
+    case "open-uri":
+      let s = a["uri"] as? String ?? ""
+      if let url = URL(string: s), NSWorkspace.shared.open(url) {} else { notify("Cannot open URI", s) }
+    case "set-clipboard":
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(a["text"] as? String ?? "", forType: .string)
+    case "simulate-hotkey":
+      await simulateHotkey(a["hotkey"] as? String ?? "")
+    case "execute-macro":
+      let events = (a["macro"] as? [[String: Any]] ?? []).map {
+        KeyEvent(name: $0["key"] as? String ?? "", down: $0["type"] as? String == "keyDown",
+                 delayMs: ($0["delay"] as? NSNumber)?.doubleValue ?? 0)
+      }
+      await simulate(events)
+    case "focus-window":
+      focusApp(a["appName"] as? String ?? "")
+    case "send-tcp-message":
+      sendTCP(host: a["host"] as? String ?? "127.0.0.1", port: (a["port"] as? NSNumber)?.uint16Value ?? 23,
+              message: (a["message"] as? String ?? "") + (a["appendNewline"] as? Bool == true ? "\n" : ""))
+    case "send-websocket-message":
+      sendWebSocket(url: a["url"] as? String ?? "", message: a["message"] as? String ?? "")
+    default:
+      NSLog("PieMenu: unsupported action \(type)")
+    }
+  }
+
+  // MARK: Commands
+
+  private func executeCommand(_ command: String, detached: Bool) async {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", command]
+    p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+    var env = ProcessInfo.processInfo.environment
+    // Apps launched from Finder get a minimal PATH; add Homebrew's like a login shell would.
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    let errPipe = Pipe()
+    p.standardError = errPipe
+    let stderr = ErrorBuffer()
+    errPipe.fileHandleForReading.readabilityHandler = { h in stderr.append(h.availableData) }
+
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+      p.terminationHandler = { proc in
+        errPipe.fileHandleForReading.readabilityHandler = nil
+        if proc.terminationStatus != 0 {
+          let msg = stderr.text
+          DispatchQueue.main.async { notify("Command failed (\(proc.terminationStatus))", msg.isEmpty ? command : msg) }
+        }
+        if !detached { done.resume() }
+      }
+      do { try p.run() } catch {
+        notify("Command failed", error.localizedDescription)
+        done.resume(); return
+      }
+      if detached { done.resume() }
+    }
+  }
+
+  // MARK: Keys
+
+  struct KeyEvent { let name: String; let down: Bool; let delayMs: Double }
+  private var modifierFlags: CGEventFlags = []
+
+  private func simulateHotkey(_ hotkey: String) async {
+    let keys = hotkey.split(separator: "+").map(String.init)
+    let downs = keys.map { KeyEvent(name: $0, down: true, delayMs: 10) }
+    let ups = keys.reversed().map { KeyEvent(name: $0, down: false, delayMs: 10) }
+    await simulate(downs + ups)
+  }
+
+  private func simulate(_ events: [KeyEvent]) async {
+    guard AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) else {
+      notify("Accessibility permission needed", "Allow PieMenu in System Settings › Privacy & Security › Accessibility.")
+      return
+    }
+    // Resolve every key first so an unknown key name aborts before anything is pressed.
+    var codes: [UInt16] = []
+    for e in events {
+      guard let code = macKeyCodes[e.name.lowercased()] else {
+        notify("Unknown key", e.name); return
+      }
+      codes.append(code)
+    }
+    let source = CGEventSource(stateID: .hidSystemState)
+    for (e, code) in zip(events, codes) {
+      if e.delayMs > 0 { await sleep(ms: e.delayMs) }
+      if let flag = Self.modifierFlag[code] {
+        if e.down { modifierFlags.insert(flag) } else { modifierFlags.remove(flag) }
+      }
+      let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: e.down)
+      ev?.flags = modifierFlags
+      ev?.post(tap: .cghidEventTap)
+    }
+  }
+
+  private static let modifierFlag: [UInt16: CGEventFlags] = [
+    0x37: .maskCommand, 0x36: .maskCommand, 0x38: .maskShift, 0x3C: .maskShift,
+    0x3A: .maskAlternate, 0x3D: .maskAlternate, 0x3B: .maskControl, 0x3E: .maskControl,
+    0x3F: .maskSecondaryFn,
+  ]
+
+  // MARK: Misc
+
+  private func focusApp(_ name: String) {
+    guard !name.isEmpty else { return }
+    // Same rule as Kando: "/regex/" is a regular expression, anything else a substring.
+    let isRegex = name.count > 1 && name.hasPrefix("/") && name.hasSuffix("/")
+    let pattern = isRegex ? String(name.dropFirst().dropLast()) : name
+    let match = NSWorkspace.shared.runningApplications.first {
+      ($0.localizedName ?? "").range(of: pattern, options: isRegex ? .regularExpression : .caseInsensitive) != nil
+    }
+    if let match { match.activate() } else { notify("No window found", name) }
+  }
+
+  private func sendTCP(host: String, port: UInt16, message: String) {
+    guard let p = NWEndpoint.Port(rawValue: port) else { return }
+    let c = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
+    c.start(queue: .global())
+    c.send(content: Data(message.utf8), completion: .contentProcessed { err in
+      if let err { DispatchQueue.main.async { notify("TCP message failed", "\(err)") } }
+      c.cancel()
+    })
+  }
+
+  private func sendWebSocket(url: String, message: String) {
+    guard let u = URL(string: url) else { notify("Invalid WebSocket URL", url); return }
+    let task = URLSession.shared.webSocketTask(with: u)
+    task.resume()
+    task.send(.string(message)) { err in
+      if let err { DispatchQueue.main.async { notify("WebSocket message failed", "\(err)") } }
+      task.cancel(with: .normalClosure, reason: nil)
+    }
+  }
+}
+
+final class ErrorBuffer: @unchecked Sendable {
+  private var data = Data()
+  private let lock = NSLock()
+  func append(_ d: Data) { lock.lock(); if data.count < 4096 { data.append(d) }; lock.unlock() }
+  var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+func sleep(ms: Double) async {
+  try? await Task.sleep(nanoseconds: UInt64(max(0, ms) * 1_000_000))
+}
+
+func notify(_ title: String, _ body: String) {
+  NSLog("PieMenu: \(title): \(body)")
+  let content = UNMutableNotificationContent()
+  content.title = title
+  content.body = String(body.prefix(300))
+  UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+}
