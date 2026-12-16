@@ -210,8 +210,10 @@ struct Sidebar: View {
       ScrollView {
         VStack(spacing: 4) {
           ForEach(state.doc.menus) { m in
-            MenuRow(menu: m, selected: m.id == state.menuID)
-              .onTapGesture { state.selectMenu(m) }
+            Button { state.selectMenu(m) } label: { MenuRow(menu: m, selected: m.id == state.menuID) }
+              .buttonStyle(.plain)
+              .accessibilityLabel("Menu \(m.root.name)")
+              .accessibilityAddTraits(m.id == state.menuID ? .isSelected : [])
               .contextMenu {
                 Button("Dupliquer") { state.duplicate(m) }
                 Button("Supprimer…", role: .destructive) { confirmDelete = m }
@@ -372,6 +374,8 @@ struct PieCanvas: View {
             .position(point(c, back, r))
             .onTapGesture { state.path.removeLast(); state.selectedID = nil }
             .help("Revenir au menu parent")
+            .accessibilityElement(children: .ignore).accessibilityLabel("Retour").accessibilityAddTraits(.isButton)
+            .accessibilityAction { state.path.removeLast(); state.selectedID = nil }
         }
         ForEach(Array(parent.children.enumerated()), id: \.element.id) { i, item in
           let preset = Preset.of(item)
@@ -380,6 +384,9 @@ struct PieCanvas: View {
             .position(point(c, angles[i], r))
             .onTapGesture(count: 2) { if item.type == "submenu" { state.open(item) } }
             .onTapGesture { state.selectedID = item.id }
+            .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
+            .accessibilityValue(preset.title).accessibilityAddTraits(.isButton)
+            .accessibilityAction { state.selectedID = item.id }
             .gesture(DragGesture(minimumDistance: 4).onChanged { g in
               state.selectedID = item.id
               let a = Overlay.angle(from: c, to: CGPoint(x: g.location.x, y: 2 * c.y - g.location.y))
@@ -666,7 +673,7 @@ struct ShortcutRecorder: View {
         Spacer()
         if !value.isEmpty && !recording {
           Button { value = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }
-            .buttonStyle(.plain).help("Effacer")
+            .buttonStyle(.plain).help("Effacer").accessibilityLabel("Effacer le raccourci")
         }
         Button(recording ? "Annuler" : "Enregistrer") { recording ? stop() : start() }
           .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
@@ -1005,6 +1012,10 @@ struct MenuInspector: View {
 
   var body: some View {
     Header(item: menu.root, subtitle: "Menu · \(count(menu.root.children.count))", color: Theme.accent)
+    if state.doc.menus.contains(where: { $0 !== menu && $0.root.name == menu.root.name }) {
+      Label("Un autre menu porte ce nom : les éléments « Ouvrir un menu » ne sauront pas lequel ouvrir.",
+            systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+    }
     Block("Raccourci global") {
       ShortcutRecorder(value: $menu.shortcut, dom: false, conflict: conflict)
     }

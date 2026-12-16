@@ -56,6 +56,8 @@ workflow is shown read-only and kept as is.
   right click to close, centered and anchored menus.
 - Icons: Material Symbols, Kando's own icons, base64, file, emoji, user icon themes.
 - Sound themes (no pitch variation).
+- `{{app_name}}`, `{{window_name}}`, `{{pointer_x}}`, `{{pointer_y}}` in commands and links, like Kando.
+- Updates are installed only when signed with the PieMenu certificate.
 
 Hotkey, macro and text items need Accessibility permission (macOS asks on first use).
 `build.sh` signs with the "PieMenu Signing" certificate from `~/Library/Keychains/piemenu-signing.keychain-db`

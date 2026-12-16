@@ -11,6 +11,8 @@ enum Updater {
   static var available: (version: String, zip: URL)?
   private static var notified: String?
   private static var installing = false
+  /// Releases are signed with the "PieMenu Signing" certificate; anything else is refused.
+  static let requirement = #"=identifier "local.piemenu" and certificate leaf = H"06907a468eaf9ffcbc8742cbd20786c0abbff0bb""#
 
   private static func ok(_ response: URLResponse) throws {
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -73,6 +75,9 @@ enum Updater {
       let new = dir.appendingPathComponent("PieMenu.app")
       guard Bundle(url: new)?.infoDictionary?["CFBundleShortVersionString"] as? String == version else {
         throw CocoaError(.fileReadCorruptFile)
+      }
+      do { try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, new.path]) } catch {
+        return alert("Mise à jour refusée", "PieMenu \(version) n'est pas signé avec le certificat PieMenu.")
       }
       // Swap the bundles once this process has quit, then relaunch.
       let script = """

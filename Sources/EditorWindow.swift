@@ -14,6 +14,9 @@ final class EditorWindow: NSObject, NSWindowDelegate {
   private var saved: Data  // the file's bytes as last read or written
   private var failedWrite: Data?
   private var timer: Timer?
+  private var keyMonitor: Any?
+  /// ⌘Z first saves the pending edit (saves happen every 0.6 s), so it undoes that edit and not the one before.
+  private let undo = FlushingUndoManager()
 
   static func show(app: AppController) {
     self.app = app
@@ -52,6 +55,16 @@ final class EditorWindow: NSObject, NSWindowDelegate {
     state.onExport = { [weak self] in self?.export() }
     state.onImport = { [weak self] in self?.importFile() }
     Self.installMainMenu()
+    undo.flush = { [weak self] in self?.save() }
+    // Delete and ⌘D act on the selected item wherever the focus is (list or preview), except while typing.
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+      guard let self, e.window === self.window, !(self.window.firstResponder is NSText),
+            let item = self.state.selected else { return e }
+      let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      if (e.keyCode == 51 || e.keyCode == 117) && mods.isEmpty { self.state.delete(item); return nil }
+      if e.charactersIgnoringModifiers == "d" && mods == .command { self.state.duplicate(item); return nil }
+      return e
+    }
     window.makeKeyAndOrderFront(nil)
     timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.save() }
@@ -68,6 +81,8 @@ final class EditorWindow: NSObject, NSWindowDelegate {
   }
 
   func windowDidBecomeKey(_ notification: Notification) { reloadIfChangedOnDisk() }
+
+  func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undo }
 
   func save() {
     reloadIfChangedOnDisk()
@@ -125,6 +140,7 @@ final class EditorWindow: NSObject, NSWindowDelegate {
   func windowWillClose(_ notification: Notification) {
     save()
     timer?.invalidate()
+    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     Self.current = nil
     NSApp.setActivationPolicy(.accessory)
   }
@@ -235,15 +251,29 @@ enum EditorSnapshots {
     // A file not in the editor's own format (minified, hand-written) must not swallow edits.
     try! JSONSerialization.data(withJSONObject: doc.json).write(to: configFile)
     let m = EditorWindow(doc: try! ConfigDocument(contentsOf: configFile))
-    m.save()
-    m.state.doc.menus[0].root.name = "Kept"
-    m.save(); m.save()
+    // In the app each autosave and key press is its own event, hence its own undo group; here they are explicit.
+    let u = m.window.undoManager!
+    u.groupsByEvent = false
+    func step(_ f: () -> Void) {
+      u.beginUndoGrouping()
+      f()
+      if u.groupingLevel > 0 { u.endUndoGrouping() }  // undo() closes it itself
+    }
+    step { m.save() }
+    step { m.state.doc.menus[0].root.name = "Kept"; m.save(); m.save() }
     check(m.state.doc.menus[0].root.name == "Kept" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Kept"),
           "edits survive a non-canonical file")
+    // ⌘Z right after an edit, before the autosave: undoes that edit.
+    step { m.state.doc.menus[0].root.name = "Quick"; m.window.undoManager?.undo() }
+    check(m.state.doc.menus[0].root.name == "Kept" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Kept"),
+          "undo before the autosave undoes the last edit")
     m.window.close()
   }
 
   static func checks() {
+    check(Executor.matches("", "Safari") && Executor.matches("saf", "Safari") && Executor.matches("/^Saf/", "Safari")
+          && !Executor.matches("/^saf/", "Safari") && Executor.matches("/^saf/i", "Safari") && !Executor.matches("code", "Safari"),
+          "focus-window matching (Kando rules)")
     let doc = ConfigDocument(["piemenuExport": 1, "menus": ["menus": [
       ["shortcut": "", "root": ["type": "root", "name": "A", "children": [
         ["type": "button", "name": "go", "selectWorkflow": ["actions": [["type": "open-menu", "menu": "B"]]]],
@@ -284,5 +314,14 @@ enum EditorSnapshots {
       check(app.parseAccelerator(cmd ?? "") != nil && app.parseAccelerator("Space") != nil && app.parseAccelerator("Up") != nil,
             "recorded accelerators parse")
     }
+  }
+}
+
+final class FlushingUndoManager: UndoManager {
+  var flush: (() -> Void)?
+  override func undo() {
+    flush?()
+    if !groupsByEvent && groupingLevel == 1 { endUndoGrouping() }  // grouping by event, super closes it itself
+    super.undo()
   }
 }

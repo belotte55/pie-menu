@@ -47,6 +47,9 @@ final class Overlay {
   /// A button's actions are running: ignore input so hover, key repeat or a double click can't run them again.
   private var acting = false
   var isVisible: Bool { panel.isVisible && !closing }
+  /// The app and pointer when the menu opened, for Kando's {{app_name}}, {{window_name}}, {{pointer_x}}, {{pointer_y}}.
+  private(set) var frontApp: NSRunningApplication?
+  private(set) var openPointer: CGPoint = .zero
 
   // Visual sizes (points).
   static let childDistance: CGFloat = 100
@@ -69,6 +72,19 @@ final class Overlay {
     view = OverlayView()
     panel.contentView = view
     view.overlay = self
+    // The panel only covers one screen: a click elsewhere (other screen, Dock) or ⌘Tab closes the menu.
+    NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+      MainActor.assumeIsolated { self?.closeFromOutside() }
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                      object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.closeFromOutside() }
+    }
+  }
+
+  private func closeFromOutside() {
+    guard isVisible, !acting, !ignoresRealInput else { return }
+    Task { await close() }
   }
 
   var current: Level? { levels.last }
@@ -78,6 +94,9 @@ final class Overlay {
   func show(_ menu: Menu) {
     let mouse = NSEvent.mouseLocation
     let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main!
+    frontApp = NSWorkspace.shared.frontmostApplication
+    // Kando's coordinates: from the top left of the main screen.
+    openPointer = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
     panel.setFrame(screen.frame, display: false)
     view.scale = screen.backingScaleFactor
     self.menu = menu

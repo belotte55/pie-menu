@@ -78,12 +78,12 @@ final class Executor {
     case "open-settings":
       app.openSettings()
     case "execute-command":
-      await executeCommand(a["command"] as? String ?? "", detached: a["detached"] as? Bool ?? true)
+      await executeCommand(placeholders(a["command"] as? String ?? ""), detached: a["detached"] as? Bool ?? true)
     case "open-file":
       let path = NSString(string: a["path"] as? String ?? "").expandingTildeInPath
       if !NSWorkspace.shared.open(URL(fileURLWithPath: path)) { notify("Impossible d'ouvrir le fichier", path) }
     case "open-uri":
-      let s = a["uri"] as? String ?? ""
+      let s = placeholders(a["uri"] as? String ?? "")
       if let url = URL(string: s), NSWorkspace.shared.open(url) {} else { notify("Impossible d'ouvrir le lien", s) }
     case "set-clipboard":
       NSPasteboard.general.clearContents()
@@ -93,14 +93,14 @@ final class Executor {
     case "execute-macro":
       let events = (a["macro"] as? [[String: Any]] ?? []).map {
         KeyEvent(name: $0["key"] as? String ?? "", down: $0["type"] as? String == "keyDown",
-                 delayMs: ($0["delay"] as? NSNumber)?.doubleValue ?? 0)
+                 delayMs: ($0["delay"] as? NSNumber)?.doubleValue ?? 10)
       }
       await simulate(events)
     case "focus-window":
-      focusApp(a["appName"] as? String ?? "")
+      focusWindow(app: a["appName"] as? String ?? "", window: a["windowName"] as? String ?? "")
     case "send-tcp-message":
       sendTCP(host: a["host"] as? String ?? "127.0.0.1", port: (a["port"] as? NSNumber)?.uint16Value ?? 23,
-              message: (a["message"] as? String ?? "") + (a["appendNewline"] as? Bool == true ? "\n" : ""))
+              message: (a["message"] as? String ?? "") + (a["appendNewline"] as? Bool == true ? "\r\n" : ""))
     case "send-websocket-message":
       sendWebSocket(url: a["url"] as? String ?? "", message: a["message"] as? String ?? "")
     default:
@@ -196,25 +196,76 @@ final class Executor {
 
   // MARK: Misc
 
-  private func focusApp(_ name: String) {
-    guard !name.isEmpty else { return }
-    // Same rule as Kando: "/regex/" is a regular expression, anything else a substring.
-    let isRegex = name.count > 1 && name.hasPrefix("/") && name.hasSuffix("/")
-    let pattern = isRegex ? String(name.dropFirst().dropLast()) : name
-    let match = NSWorkspace.shared.runningApplications.first {
-      ($0.localizedName ?? "").range(of: pattern, options: isRegex ? .regularExpression : .caseInsensitive) != nil
+  /// Kando's {{app_name}}, {{window_name}}, {{pointer_x}} and {{pointer_y}}, as they were when the menu opened.
+  private func placeholders(_ s: String) -> String {
+    guard s.contains("{{") else { return s }
+    let o = app.overlay
+    var s = s.replacingOccurrences(of: "{{app_name}}", with: o.frontApp?.localizedName ?? "")
+      .replacingOccurrences(of: "{{pointer_x}}", with: String(Int(o.openPointer.x)))
+      .replacingOccurrences(of: "{{pointer_y}}", with: String(Int(o.openPointer.y)))
+    if s.contains("{{window_name}}"), let pid = o.frontApp?.processIdentifier {
+      var w: CFTypeRef?
+      let title = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &w) == .success
+        ? Self.title(w as! AXUIElement) : ""
+      s = s.replacingOccurrences(of: "{{window_name}}", with: title)
     }
-    if let match { match.activate() } else { notify("Aucune app trouvée", name) }
+    return s
   }
 
-  private func sendTCP(host: String, port: UInt16, message: String) {
+  private static func title(_ window: AXUIElement) -> String {
+    var t: CFTypeRef?
+    AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &t)
+    return t as? String ?? ""
+  }
+
+  /// Same rule as Kando: empty matches anything, "/regex/flags" is a regular expression, anything else a substring.
+  static func matches(_ condition: String, _ value: String) -> Bool {
+    if condition.isEmpty { return true }
+    if condition.hasPrefix("/"), let end = condition.lastIndex(of: "/"), end > condition.startIndex {
+      let pattern = String(condition[condition.index(after: condition.startIndex)..<end])
+      let options: String.CompareOptions = condition[end...].contains("i") ? [.regularExpression, .caseInsensitive] : .regularExpression
+      return value.range(of: pattern, options: options) != nil
+    }
+    return value.localizedCaseInsensitiveContains(condition)
+  }
+
+  private func focusWindow(app name: String, window: String) {
+    guard !name.isEmpty || !window.isEmpty else { return }
+    for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular && Self.matches(name, a.localizedName ?? "") {
+      if window.isEmpty { a.activate(); return }
+      var list: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(a.processIdentifier), kAXWindowsAttribute as CFString, &list) == .success,
+            let windows = list as? [AXUIElement] else { continue }
+      if let w = windows.first(where: { Self.matches(window, Self.title($0)) }) {
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        a.activate()
+        return
+      }
+    }
+    notify("Aucune fenêtre trouvée", [name, window].filter { !$0.isEmpty }.joined(separator: " · "))
+  }
+
+  /// Like Kando: connect, send, close; a refused or silent host is reported after at most 5 s.
+  nonisolated private func sendTCP(host: String, port: UInt16, message: String) {
     guard let p = NWEndpoint.Port(rawValue: port) else { return }
     let c = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
-    c.start(queue: .global())
-    c.send(content: Data(message.utf8), completion: .contentProcessed { err in
-      if let err { DispatchQueue.main.async { notify("Échec du message TCP", "\(err)") } }
+    let queue = DispatchQueue(label: "piemenu.tcp")  // serial: every handler below runs here
+    var finished = false
+    func finish(_ error: String?) {
+      guard !finished else { return }
+      finished = true
       c.cancel()
-    })
+      if let error { DispatchQueue.main.async { notify("Échec du message TCP", "\(host):\(port) : \(error)") } }
+    }
+    c.stateUpdateHandler = { state in
+      switch state {
+      case .ready: c.send(content: Data(message.utf8), completion: .contentProcessed { err in finish(err.map { "\($0)" }) })
+      case .failed(let e), .waiting(let e): finish("\(e)")
+      default: break
+      }
+    }
+    c.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + 5) { finish("pas de réponse après 5 s") }
   }
 
   private func sendWebSocket(url: String, message: String) {
