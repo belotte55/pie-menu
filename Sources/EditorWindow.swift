@@ -11,7 +11,8 @@ final class EditorWindow: NSObject, NSWindowDelegate {
 
   let window: NSWindow
   let state: EditorState
-  private var saved: Data
+  private var saved: Data  // the file's bytes as last read or written
+  private var failedWrite: Data?
   private var timer: Timer?
 
   static func show(app: AppController) {
@@ -28,7 +29,7 @@ final class EditorWindow: NSObject, NSWindowDelegate {
 
   init(doc: ConfigDocument) {
     state = EditorState(doc: doc)
-    saved = doc.data
+    saved = (try? Data(contentsOf: configFile)) ?? doc.data  // a non-canonical file is rewritten once, not reloaded
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                       backing: .buffered, defer: false)
@@ -63,7 +64,7 @@ final class EditorWindow: NSObject, NSWindowDelegate {
           let obj = try? JSONSerialization.jsonObject(with: disk) as? [String: Any] else { return }
     window.undoManager?.removeAllActions()
     state.replace(ConfigDocument(obj))
-    saved = state.doc.data
+    saved = disk
   }
 
   func windowDidBecomeKey(_ notification: Notification) { reloadIfChangedOnDisk() }
@@ -73,11 +74,14 @@ final class EditorWindow: NSObject, NSWindowDelegate {
     state.doc.followRenames()
     let data = state.doc.data
     guard data != saved else { state.saved = true; return }
+    guard !data.isEmpty else { state.saved = false; return }  // serialization failed: never blank the file
     do {
       try data.write(to: configFile, options: .atomic)
+      failedWrite = nil
     } catch {
       state.saved = false
-      return notify("Enregistrement impossible", error.localizedDescription)
+      if failedWrite != data { failedWrite = data; notify("Enregistrement impossible", error.localizedDescription) }
+      return
     }
     let previous = saved
     window.undoManager?.registerUndo(withTarget: self) { $0.restore(previous) }
@@ -227,6 +231,16 @@ enum EditorSnapshots {
     check(w.state.doc.menus[0].root.name == "Outside" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Outside"),
           "a change made outside the editor is kept")
     w.window.close()
+
+    // A file not in the editor's own format (minified, hand-written) must not swallow edits.
+    try! JSONSerialization.data(withJSONObject: doc.json).write(to: configFile)
+    let m = EditorWindow(doc: try! ConfigDocument(contentsOf: configFile))
+    m.save()
+    m.state.doc.menus[0].root.name = "Kept"
+    m.save(); m.save()
+    check(m.state.doc.menus[0].root.name == "Kept" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Kept"),
+          "edits survive a non-canonical file")
+    m.window.close()
   }
 
   static func checks() {

@@ -29,7 +29,7 @@ Release: `./release.sh [patch|minor|major]` (default patch) bumps `VERSION`, com
 ## Build from source
 
 ```sh
-./build.sh                 # needs Kando.app once, to copy its icon font and SVG icons
+./build.sh                 # Apple Silicon, macOS 14+
 cp -R PieMenu.app /Applications/
 open /Applications/PieMenu.app
 ```

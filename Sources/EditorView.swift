@@ -224,7 +224,7 @@ struct Sidebar: View {
         Button("Importer…") { state.onImport() }.help("Remplacer les menus par ceux d'un fichier (export PieMenu ou menus.json de Kando)")
         Button("Exporter…") { state.onExport() }.help("Enregistrer les menus et réglages dans un fichier")
         Spacer()
-        Button("v(Updater.current)") { Task { await Updater.check(manual: true) } }.help("Rechercher des mises à jour")
+        Button("v\(Updater.current)") { Task { await Updater.check(manual: true) } }.help("Rechercher des mises à jour")
       }
       .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.faint)
       .padding(.horizontal, 10).padding(.bottom, 4)
@@ -241,7 +241,7 @@ struct Sidebar: View {
       get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
       Button("Supprimer", role: .destructive) { if let m = confirmDelete { state.delete(m) } }
     } message: {
-      Text("Ses \(confirmDelete?.root.children.count ?? 0) éléments seront supprimés. ⌘Z pour annuler.")
+      Text(removalNote(confirmDelete?.root.children.count ?? 0))
     }
   }
 }
@@ -283,6 +283,9 @@ struct MenuRow: View {
 }
 
 func count(_ n: Int) -> String { n == 0 ? "Vide" : n == 1 ? "1 élément" : "\(n) éléments" }
+func removalNote(_ n: Int) -> String {
+  (n == 0 ? "Il est vide." : n == 1 ? "Son élément sera supprimé." : "Ses \(n) éléments seront supprimés.") + " ⌘Z pour annuler."
+}
 
 // MARK: Top bar
 
@@ -596,7 +599,7 @@ func summary(_ item: ItemNode, _ p: Preset) -> String {
   case .text: return item.value("set-clipboard", "text").replacingOccurrences(of: "\n", with: " ⏎ ")
   case .url: return item.value("open-uri", "uri")
   case .file: return item.value("open-file", "path")
-  case .custom: return "\(item.actions.count) actions"
+  case .custom: return item.actions.count == 1 ? "1 action" : "\(item.actions.count) actions"
   }
 }
 
@@ -850,7 +853,7 @@ struct ItemInspector: View {
       get: { pendingPreset != nil }, set: { if !$0 { pendingPreset = nil } })) {
       Button("Remplacer", role: .destructive) { if let p = pendingPreset { item.apply(p, firstMenu: state.firstMenuName) } }
     } message: {
-      Text("Ses \(item.children.count) éléments seront supprimés. ⌘Z pour annuler.")
+      Text(removalNote(item.children.count))
     }
   }
 

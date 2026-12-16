@@ -10,6 +10,11 @@ enum Updater {
   /// Newer release found by the last check.
   static var available: (version: String, zip: URL)?
   private static var notified: String?
+  private static var installing = false
+
+  private static func ok(_ response: URLResponse) throws {
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+  }
 
   static func isNewer(_ a: String, than b: String) -> Bool {
     let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
@@ -22,11 +27,12 @@ enum Updater {
   static func check(manual: Bool) async {
     do {
       let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
-      let (data, _) = try await URLSession.shared.data(from: url)
+      let (data, response) = try await URLSession.shared.data(from: url)
+      try ok(response)
       guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
             let tag = json["tag_name"] as? String,
             let assets = json["assets"] as? [[String: Any]],
-            let zip = assets.first(where: { ($0["name"] as? String)?.hasSuffix(".zip") == true })?["browser_download_url"] as? String,
+            let zip = assets.first(where: { $0["name"] as? String == "PieMenu.zip" })?["browser_download_url"] as? String,
             let zipURL = URL(string: zip)
       else { throw URLError(.cannotParseResponse) }
       let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
@@ -49,13 +55,17 @@ enum Updater {
   }
 
   static func install() async {
+    guard !installing else { return }
     guard let (version, zip) = available else { return await check(manual: true) }
+    installing = true
+    defer { installing = false }
     let app = Bundle.main.bundleURL
     guard FileManager.default.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
       return alert("Installation impossible", "Pas le droit d'écrire dans \(app.deletingLastPathComponent().path).")
     }
     do {
-      let (file, _) = try await URLSession.shared.download(from: zip)
+      let (file, response) = try await URLSession.shared.download(from: zip)
+      try ok(response)
       let dir = FileManager.default.temporaryDirectory.appendingPathComponent("piemenu-update-\(version)")
       try? FileManager.default.removeItem(at: dir)
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -66,14 +76,18 @@ enum Updater {
       }
       // Swap the bundles once this process has quit, then relaunch.
       let script = """
-        while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
+        i=0
+        while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do
+          i=$((i + 1)); [ $i -gt 150 ] && exit 1; sleep 0.2
+        done
         rm -rf "$1.old" && mv "$1" "$1.old" || exit 1
         if mv "$2" "$1"; then rm -rf "$1.old"; else mv "$1.old" "$1"; fi
+        rm -rf "$3"
         open "$1"
         """
       let p = Process()
       p.executableURL = URL(fileURLWithPath: "/bin/sh")
-      p.arguments = ["-c", script, "sh", app.path, new.path]
+      p.arguments = ["-c", script, "sh", app.path, new.path, dir.path]
       try p.run()
       NSApp.terminate(nil)
     } catch {

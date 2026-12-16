@@ -25,12 +25,14 @@ final class AppController: NSObject, NSApplicationDelegate {
   private var hotKeys: [EventHotKeyRef] = []
   private var hotKeyMenus: [UInt32: Int] = [:]
   private var statusItem: NSStatusItem?
+  private var reportedShortcuts = Set<String>()
 
   func applicationDidFinishLaunching(_ note: Notification) {
     installHotKeyHandler()
     ensureConfigFile()
     reloadIfChanged()
     watchConfigFolder()
+    UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
 
     let args = CommandLine.arguments
@@ -109,16 +111,23 @@ final class AppController: NSObject, NSApplicationDelegate {
     hotKeyMenus = [:]
     if hotKeysSuspended { return }
     var seen = Set<String>()
-    for (index, menu) in menus.enumerated() where !menu.shortcut.isEmpty && seen.insert(menu.shortcut).inserted {
+    // Each problem is reported once, not again on every save of the config file.
+    func report(_ title: String, _ body: String) {
+      if reportedShortcuts.insert(title + body).inserted { notify(title, body) }
+    }
+    for (index, menu) in menus.enumerated() where !menu.shortcut.isEmpty {
+      guard seen.insert(menu.shortcut).inserted else {
+        report("Raccourci en double", "\(menu.shortcut) ouvre déjà un autre menu (menu \(menu.root.name))"); continue
+      }
       guard let (code, mods) = parseAccelerator(menu.shortcut) else {
-        notify("Raccourci inconnu", "\(menu.shortcut) (menu \(menu.root.name))"); continue
+        report("Raccourci inconnu", "\(menu.shortcut) (menu \(menu.root.name))"); continue
       }
       var ref: EventHotKeyRef?
       let id = UInt32(hotKeys.count + 1)
       let status = RegisterEventHotKey(UInt32(code), mods, EventHotKeyID(signature: OSType(0x5049_454D), id: id),
                                        GetApplicationEventTarget(), 0, &ref)
       if status == noErr, let ref { hotKeys.append(ref); hotKeyMenus[id] = index }
-      else { notify("Raccourci indisponible", "\(menu.shortcut) est déjà utilisé (erreur \(status))") }
+      else { report("Raccourci indisponible", "\(menu.shortcut) est déjà utilisé (erreur \(status))") }
     }
   }
 
@@ -214,4 +223,12 @@ MainActor.assumeIsolated {
   NSApplication.shared.delegate = controller
   NSApplication.shared.setActivationPolicy(.accessory)
   NSApplication.shared.run()
+}
+
+// Without a delegate macOS hides notifications while PieMenu is frontmost (editor open, test mode).
+extension AppController: UNUserNotificationCenterDelegate {
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                          withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    completionHandler([.banner, .list])
+  }
 }

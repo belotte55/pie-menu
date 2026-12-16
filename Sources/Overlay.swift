@@ -44,6 +44,8 @@ final class Overlay {
   private var downPoint: CGPoint?
   private var dragging = false
   private var closing = false
+  /// A button's actions are running: ignore input so hover, key repeat or a double click can't run them again.
+  private var acting = false
   var isVisible: Bool { panel.isVisible && !closing }
 
   // Visual sizes (points).
@@ -81,6 +83,7 @@ final class Overlay {
     self.menu = menu
     history = [menu.root.name]
     closing = false
+    acting = false
     dragging = false
     downPoint = nil
     let local = CGPoint(x: mouse.x - screen.frame.minX, y: mouse.y - screen.frame.minY)
@@ -164,7 +167,7 @@ final class Overlay {
   // MARK: Input (called by the view, and by the self-test)
 
   func pointerMoved(to p: CGPoint) {
-    guard !closing, let level = current else { return }
+    guard !closing, !acting, let level = current else { return }
     pointer = p
     if let d = downPoint, distance(d, p) > app.settings.dragThreshold { dragging = true }
     updateHover()
@@ -180,14 +183,14 @@ final class Overlay {
   }
 
   func pointerDown(at p: CGPoint) {
-    guard !closing else { return }
+    guard !closing, !acting else { return }
     downPoint = p
     dragging = false
     pointerMoved(to: p)
   }
 
   func pointerUp(at p: CGPoint) {
-    guard !closing else { return }
+    guard !closing, !acting else { return }
     pointerMoved(to: p)
     let wasDragging = dragging
     downPoint = nil
@@ -199,6 +202,7 @@ final class Overlay {
   func key(_ event: NSEvent) {
     guard !closing, let level = current else { return }
     if event.keyCode == 53 || isMenuShortcut(event) { Task { await close() }; return }  // Escape or the shortcut again
+    if acting || event.isARepeat { return }
     let names: [UInt16: String] = [51: "Backspace", 36: "Enter", 76: "Enter", 48: "Tab", 49: "Space", 117: "Delete"]
     let name = names[event.keyCode] ?? (event.charactersIgnoringModifiers ?? "")
     func matches(_ k: String?) -> Bool { k.map { $0.caseInsensitiveCompare(name) == .orderedSame } ?? false }
@@ -245,14 +249,14 @@ final class Overlay {
     guard let level = current else { return }
     switch target {
     case .center:
-      if let wf = level.item.activate { run(wf.actions) }
+      if let wf = level.item.activate { act(wf.actions) }
     case .parent:
       popLevel()
     case .child(let i):
       let item = level.item.children[i]
       if item.isButton {
         app.sounds.play("selectButton", "selectItem")
-        run(item.select?.actions ?? [])
+        act(item.select?.actions ?? [])
       } else {
         let a = level.angles[i]
         var c = level.center
@@ -276,6 +280,11 @@ final class Overlay {
 
   private func run(_ actions: [Action]) {
     Task { await app.executor.run(actions) }
+  }
+
+  private func act(_ actions: [Action]) {
+    acting = true
+    Task { await app.executor.run(actions); acting = false }
   }
 }
 
