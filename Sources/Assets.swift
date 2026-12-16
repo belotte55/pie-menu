@@ -44,6 +44,28 @@ func configSection(_ json: Any?, _ key: String) -> [String: Any]? {
 enum Icons {
   private static var cache: [String: NSImage] = [:]
 
+  /// Simple Icons (CC0, Kando's "simple-icons" themes): slug, title, brand color, SVG path.
+  static let brands: [(slug: String, title: String, hex: String, path: String)] = {
+    guard let url = Bundle.main.url(forResource: "simple-icons", withExtension: "json"),
+          let rows = (try? Data(contentsOf: url)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [[String]]
+    else { return [] }
+    return rows.compactMap { $0.count == 4 ? ($0[0], $0[1], $0[2], $0[3]) : nil }
+  }()
+  private static let brandIndex = Dictionary(brands.enumerated().map { ($1.slug, $0) }, uniquingKeysWith: { a, _ in a })
+
+  /// Every name the bundled Material Symbols font knows.
+  static let materialNames: [String] = (Bundle.main.url(forResource: "material-symbols", withExtension: "txt")
+    .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "").split(separator: "\n").map(String.init)
+
+  /// SF Symbols names, in Apple's order, without the per-language variants (".ar", ".hi", ...).
+  static let sfSymbols: [String] = {
+    let languages: Set<Substring> = ["ar", "he", "hi", "ja", "ko", "th", "zh", "rtl", "km", "my", "bn", "gu", "kn", "ml",
+                                     "mr", "or", "pa", "sat", "si", "ta", "te", "mni", "ur", "el", "ru"]
+    let all = NSArray(contentsOfFile: "/System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/symbol_order.plist") as? [String] ?? []
+    let names = all.filter { !languages.contains($0.split(separator: ".").last ?? "") }
+    return names.filter { !($0.first?.isNumber ?? false) } + names.filter { $0.first?.isNumber ?? false }  // digits last
+  }()
+
   private static let materialFont: CTFontDescriptor? = {
     guard let url = Bundle.main.url(forResource: "material-symbols-rounded", withExtension: "woff2"),
           let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]
@@ -82,7 +104,7 @@ enum Icons {
     default:
       if let img = image(item) {
         img.draw(in: fit(img.size, in: rect))
-      } else {  // simple-icons and unknown themes: initials
+      } else {  // unknown themes and icons: initials
         text(String(item.name.prefix(2)), .systemFont(ofSize: rect.height * 0.6, weight: .semibold), in: rect)
       }
     }
@@ -103,6 +125,14 @@ enum Icons {
                             subdirectory: "kando-icons").flatMap(NSImage.init(contentsOf:)).map(tintedWhite)
     case "file":
       img = NSImage(contentsOfFile: NSString(string: item.icon).expandingTildeInPath)
+    case "simple-icons", "simple-icons-colored":
+      if let i = brandIndex[item.icon] {
+        let fill = item.iconTheme == "simple-icons" ? "#fff" : "#" + brands[i].hex
+        img = NSImage(data: Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="\#(fill)" d="\#(brands[i].path)"/></svg>"#.utf8))
+      }
+    case "sf-symbols":
+      img = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 64, weight: .regular)).map(tintedWhite)
     default:  // user icon themes: ~/Library/Application Support/kando/icon-themes/<theme>/<icon>
       img = NSImage(contentsOf: kandoDir.appendingPathComponent("icon-themes/\(item.iconTheme)/\(item.icon)"))
     }

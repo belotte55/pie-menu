@@ -526,7 +526,7 @@ struct IconView: View {
   var body: some View {
     if let img = Icons.cgImage(item.drawable, side: size, scale: 2) {
       // Glyph icons are drawn white and tinted here; pictures and emoji keep their colors.
-      if ["material-symbols-rounded", "kando", "simple-icons", "system", ""].contains(item.iconTheme) {
+      if ["material-symbols-rounded", "kando", "simple-icons", "sf-symbols", "system", ""].contains(item.iconTheme) {
         Image(decorative: img, scale: 2).renderingMode(.template).resizable().frame(width: size, height: size).foregroundStyle(tint)
       } else {
         Image(decorative: img, scale: 2).resizable().frame(width: size, height: size)
@@ -1055,6 +1055,17 @@ struct IconPicker: View {
   @Bindable var item: ItemNode
   @State private var query = ""
   @State private var emoji = ""
+  @State private var source = Source.material
+  @State private var colored = false
+
+  enum Source: String, CaseIterable { case material = "Material", sf = "SF Symbols", brands = "Marques", apps = "Apps" }
+
+  init(item: ItemNode, source: Source = .material, query: String = "", colored: Bool = false) {
+    _item = Bindable(item)
+    _source = State(initialValue: source)
+    _query = State(initialValue: query)
+    _colored = State(initialValue: colored)
+  }
 
   static let symbols = """
     home apps star favorite bolt terminal code data_object public language link mail send chat forum call videocam
@@ -1073,23 +1084,35 @@ struct IconPicker: View {
     lightbulb emoji_objects palette brush format_paint signature translate spellcheck calculate
     """.split(whereSeparator: \.isWhitespace).map(String.init)
 
+  /// Installed apps, for their icons.
+  static let apps: [URL] = {
+    let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                NSHomeDirectory() + "/Applications"]
+    var apps: [URL] = []
+    for dir in dirs {
+      let found = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)) ?? []
+      apps += found.filter { $0.pathExtension == "app" }
+    }
+    func name(_ u: URL) -> String { u.deletingPathExtension().lastPathComponent }
+    return apps.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+  }()
+
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextField("Rechercher ou nom d'icône Material…", text: $query).textFieldStyle(.roundedBorder)
+      Picker("", selection: $source) {
+        ForEach(Source.allCases, id: \.self) { Text($0.rawValue) }
+      }
+      .pickerStyle(.segmented).labelsHidden()
+      HStack {
+        TextField(placeholder, text: $query).textFieldStyle(.roundedBorder)
+        if source == .brands { Toggle("Couleurs", isOn: $colored).toggleStyle(.checkbox) }
+      }
       ScrollView {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 6), count: 8), spacing: 6) {
-          ForEach(filtered, id: \.self) { name in
-            Button { set(name, "material-symbols-rounded") } label: {
-              IconView(item: ItemNode(["icon": name, "iconTheme": "material-symbols-rounded"]), size: 20)
-                .frame(width: 38, height: 38)
-                .background(RoundedRectangle(cornerRadius: 9).fill(item.icon == name ? Theme.accent.opacity(0.5) : Theme.field))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help(name)
-          }
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 6), count: 9), spacing: 6) {
+          cells
         }
       }
-      .frame(height: 230)
+      .frame(height: 260)
       HStack(spacing: 8) {
         TextField("Emoji", text: $emoji).textFieldStyle(.roundedBorder).frame(width: 70)
           .onSubmit { if !emoji.isEmpty { set(String(emoji.prefix(2)), "emoji") } }
@@ -1098,15 +1121,75 @@ struct IconPicker: View {
         Button("Image…") { chooseImage() }
       }
     }
-    .padding(14).frame(width: 380)
+    .padding(14).frame(width: 420)
+    .onAppear {
+      switch item.iconTheme {
+      case "sf-symbols": source = .sf
+      case "simple-icons": source = .brands
+      case "simple-icons-colored": source = .brands; colored = true
+      default: break
+      }
+    }
   }
 
-  /// Curated names, plus whatever was typed: the font knows ~3000 more names than this list.
-  private var filtered: [String] {
-    let q = query.lowercased().trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "_")
+  @ViewBuilder private var cells: some View {
+    switch source {
+    case .material:
+      ForEach(material, id: \.self) { glyph($0, "material-symbols-rounded", help: $0) }
+    case .sf:
+      ForEach(Self.filter(Icons.sfSymbols, q, max: 600) { $0 }, id: \.self) { glyph($0, "sf-symbols", help: $0) }
+    case .brands:
+      ForEach(Self.filter(Icons.brands, q, max: 600) { $0.title + " " + $0.slug }, id: \.slug) {
+        glyph($0.slug, colored ? "simple-icons-colored" : "simple-icons", help: $0.title)
+      }
+    case .apps:
+      ForEach(Self.filter(Self.apps, q, max: 600) { $0.deletingPathExtension().lastPathComponent }, id: \.self) { app in
+        cell(selected: false, help: app.deletingPathExtension().lastPathComponent) {
+          Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 26, height: 26)
+        } action: { setPicture(NSWorkspace.shared.icon(forFile: app.path)) }
+      }
+    }
+  }
+
+  private var placeholder: String {
+    switch source {
+    case .material: "Rechercher parmi \(Icons.materialNames.count) icônes Material…"
+    case .sf: "Rechercher parmi \(Icons.sfSymbols.count) SF Symbols (en anglais)…"
+    case .brands: "Rechercher une marque (GitHub, Docker…)"
+    case .apps: "Rechercher une app"
+    }
+  }
+
+  private var q: String { query.lowercased().trimmingCharacters(in: .whitespaces) }
+
+  /// Curated names when the search is empty; else every font name that matches, plus the typed name itself.
+  private var material: [String] {
+    let q = q.replacingOccurrences(of: " ", with: "_")
     if q.isEmpty { return Self.symbols }
-    let hits = Self.symbols.filter { $0.contains(q) }
-    return hits.contains(q) ? hits : [q] + hits
+    let hits = Self.filter(Icons.materialNames, q, max: 600) { $0 }
+    return hits.isEmpty ? [q] : hits
+  }
+
+  static func filter<T>(_ list: [T], _ q: String, max: Int, _ text: (T) -> String) -> [T] {
+    if q.isEmpty { return Array(list.prefix(max)) }
+    var hits: [T] = []
+    for x in list where text(x).lowercased().contains(q) { hits.append(x); if hits.count == max { break } }
+    return hits
+  }
+
+  private func glyph(_ name: String, _ theme: String, help: String) -> some View {
+    cell(selected: item.icon == name && item.iconTheme == theme, help: help) {
+      IconView(item: ItemNode(["icon": name, "iconTheme": theme]), size: 20)
+    } action: { set(name, theme) }
+  }
+
+  private func cell<V: View>(selected: Bool, help: String, @ViewBuilder _ content: () -> V, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      content().frame(width: 38, height: 38)
+        .background(RoundedRectangle(cornerRadius: 9).fill(selected ? Theme.accent.opacity(0.5) : Theme.field))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).help(help).accessibilityLabel(help)
   }
 
   private func set(_ icon: String, _ theme: String) {
@@ -1118,7 +1201,11 @@ struct IconPicker: View {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.image]
     guard panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) else { return }
-    // Stored inline like Kando's base64 icons, scaled down so the config file stays small.
+    setPicture(img)
+  }
+
+  /// Stored inline like Kando's base64 icons, scaled down so the config file stays small.
+  private func setPicture(_ img: NSImage) {
     let side = 128
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,

@@ -218,6 +218,22 @@ enum EditorSnapshots {
     shot("7-nouvel-element") { s in s.addItem() }
     shot("8-nouveau-menu") { s in s.addMenu() }
     shot("9-angle-fixe") { s in if let i = s.doc.menus[0].root.children.last { s.place(i, at: 135); s.selectedID = i.id } }
+    for (name, source, query, colored) in [("10-icones-material", IconPicker.Source.material, "rocket", false),
+                                           ("11-icones-sf", .sf, "", false), ("12-icones-marques", .brands, "", true),
+                                           ("13-icones-apps", .apps, "", false)] {
+      window.contentView = NSHostingView(rootView: IconPicker(item: ItemNode(["icon": "home", "iconTheme": "material-symbols-rounded"]),
+                                                              source: source, query: query, colored: colored)
+        .background(Theme.panel).environment(\.colorScheme, .dark))
+      window.setContentSize(NSSize(width: 420, height: 400))
+      window.contentView!.layoutSubtreeIfNeeded()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+      let v = window.contentView!
+      let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+      v.cacheDisplay(in: v.bounds, to: rep)
+      try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+    check(Icons.brands.count > 3000 && Icons.materialNames.count > 3000 && Icons.sfSymbols.count > 3000,
+          "icon sources loaded (\(Icons.materialNames.count) Material, \(Icons.sfSymbols.count) SF, \(Icons.brands.count) brands)")
     print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
     exit(failures == 0 ? 0 : 1)
   }

@@ -54,7 +54,9 @@ workflow is shown read-only and kept as is.
 - Fixed item angles (same algorithm as Kando, checked by `tests/angles.sh <kando-src>`).
 - Click, marking mode (drag through submenus), hover mode, quick-select keys, Escape,
   right click to close, centered and anchored menus.
-- Icons: Material Symbols, Kando's own icons, base64, file, emoji, user icon themes.
+- Icons: Material Symbols (all ~3900), SF Symbols, brand logos from [Simple Icons](https://simpleicons.org) (CC0,
+  Kando's `simple-icons` themes), installed apps' icons, Kando's own icons, base64, file, emoji, user icon themes.
+  `tools/icons.mjs` regenerates the icon lists (simple-icons 16.41.0, material-symbols 0.51.0).
 - Sound themes (no pitch variation).
 - `{{app_name}}`, `{{window_name}}`, `{{pointer_x}}`, `{{pointer_y}}` in commands and links, like Kando.
 - Updates are installed only when signed with the PieMenu certificate.
