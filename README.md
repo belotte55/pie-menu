@@ -24,7 +24,7 @@ update, since the app is ad-hoc signed.
 
 ## Build and release
 
-Release: bump `VERSION`, then `./release.sh` (builds, zips, creates the GitHub release).
+Release: `./release.sh [patch|minor|major]` (default patch) bumps `VERSION`, commits it, builds, zips and creates the GitHub release.
 
 ## Build from source
 
