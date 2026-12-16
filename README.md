@@ -1,10 +1,32 @@
 # PieMenu
 
-Native macOS (Swift/AppKit, no dependencies) stand-in for [Kando](https://github.com/kando-menu/kando).
-It reads Kando's own files in `~/Library/Application Support/kando/` (`menus.json`, `config.json`,
-sound themes) and reloads them on change. It never writes to them.
+Native macOS (Swift/AppKit/SwiftUI, no dependencies) stand-in for [Kando](https://github.com/kando-menu/kando),
+with its own menu editor.
 
-## Build and install
+Menus and settings live in `~/Library/Application Support/PieMenu/piemenu.json`:
+`{ "piemenuExport": 1, "menus": <Kando menus.json>, "config": <Kando config.json> }`.
+On first launch it is created from Kando's `menus.json` and `config.json` when they exist (Kando's
+files are never written). The menu reloads the file when it changes. Icon and sound themes are
+still read from Kando's folder.
+
+## Install
+
+Download the latest release without Safari's quarantine (the app is not notarized):
+
+```sh
+curl -L https://github.com/belotte55/pie-menu/releases/latest/download/PieMenu.zip -o /tmp/PieMenu.zip \
+  && ditto -x -k /tmp/PieMenu.zip /Applications && open /Applications/PieMenu.app
+```
+
+The app checks for a newer release at launch and every day, and installs it from its menu bar icon
+(or the version number at the bottom of the editor). macOS asks for Accessibility again after each
+update, since the app is ad-hoc signed.
+
+## Build and release
+
+Release: bump `VERSION`, then `./release.sh` (builds, zips, creates the GitHub release).
+
+## Build from source
 
 ```sh
 ./build.sh                 # needs Kando.app once, to copy its icon font and SVG icons
@@ -13,7 +35,17 @@ open /Applications/PieMenu.app
 ```
 
 Quit Kando first, otherwise both apps react to the same shortcut.
-The menu bar icon lets you edit `menus.json`, enable "Open at login" and quit.
+The menu bar icon opens the editor (`Modifier les menus…`), enables "open at login" and quits.
+
+## Editor
+
+Menus on the left, a live preview of the menu with its item list below, the selected item on the
+right. Every change is saved within a second; ⌘Z undoes. In the preview: click selects, dragging an
+item fixes its angle, double-click opens a submenu. ⌘N adds an item, ⌘T tests the menu: in test
+mode nothing runs, a notification lists what would have. Import/export at the bottom left takes a
+PieMenu export or Kando's `menus.json`.
+Items are edited through presets (command, open menu, submenu, hotkey, text, link, file); any other
+workflow is shown read-only and kept as is.
 
 ## Supported
 
@@ -30,7 +62,7 @@ The app is ad-hoc signed, so macOS asks again after each rebuild.
 
 ## Not supported
 
-The graphical editor, menu themes (one built-in dark style), menu conditions
+Editing quick-select keys and multi-action workflows, menu themes (one built-in dark style), menu conditions
 (app/window/screen area), gamepad, achievements, hover/scroll workflows.
 
 ## Testing
@@ -38,4 +70,9 @@ The graphical editor, menu themes (one built-in dark style), menu conditions
 ```sh
 PIEMENU_DRY_RUN=1 PieMenu.app/Contents/MacOS/PieMenu --selftest /tmp/snaps   # scripted run, nothing executed
 PIEMENU_DRY_RUN=1 PieMenu.app/Contents/MacOS/PieMenu --open Home             # open a menu, actions only logged
+PIEMENU_DIR=/tmp/pm PIEMENU_DRY_RUN=1 PieMenu.app/Contents/MacOS/PieMenu \
+  --editor-snapshots /tmp/shots tests/demo-config.json                         # editor checks + screenshots
 ```
+
+`PIEMENU_DIR` points the app at another folder for `piemenu.json`. The self-test expects the menus
+of the author's config (Home, Tools, …).

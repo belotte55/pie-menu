@@ -1,0 +1,361 @@
+{
+  "piemenuExport": 1,
+  "menus": {
+    "version": "3.0.1",
+    "collections": [],
+    "menus": [
+      {
+        "shortcut": "§",
+        "centered": false,
+        "hoverMode": false,
+        "root": {
+          "type": "root",
+          "name": "Accueil",
+          "icon": "home",
+          "iconTheme": "material-symbols-rounded",
+          "activateWorkflow": {
+            "quickSelectKey": "Backspace",
+            "actions": [
+              {
+                "type": "close-menu"
+              }
+            ]
+          },
+          "children": [
+            {
+              "type": "submenu",
+              "name": "Apps",
+              "icon": "apps",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 0,
+              "children": [
+                {
+                  "type": "button",
+                  "name": "Safari",
+                  "icon": "explore",
+                  "iconTheme": "material-symbols-rounded",
+                  "selectWorkflow": {
+                    "actions": [
+                      {
+                        "type": "open-file",
+                        "path": "/Applications/Safari.app"
+                      },
+                      {
+                        "type": "close-menu"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "button",
+                  "name": "Terminal",
+                  "icon": "terminal",
+                  "iconTheme": "material-symbols-rounded",
+                  "selectWorkflow": {
+                    "actions": [
+                      {
+                        "type": "open-file",
+                        "path": "/System/Applications/Utilities/Terminal.app"
+                      },
+                      {
+                        "type": "close-menu"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "button",
+                  "name": "Musique",
+                  "icon": "music_note",
+                  "iconTheme": "material-symbols-rounded",
+                  "selectWorkflow": {
+                    "actions": [
+                      {
+                        "type": "open-file",
+                        "path": "/System/Applications/Music.app"
+                      },
+                      {
+                        "type": "close-menu"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "button",
+                  "name": "Notes",
+                  "icon": "sticky_note_2",
+                  "iconTheme": "material-symbols-rounded",
+                  "selectWorkflow": {
+                    "actions": [
+                      {
+                        "type": "open-file",
+                        "path": "/System/Applications/Notes.app"
+                      },
+                      {
+                        "type": "close-menu"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "name": "Web",
+              "icon": "public",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 60,
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-menu",
+                    "menu": "Web"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Capture d'écran",
+              "icon": "screenshot_region",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "simulate-hotkey",
+                    "hotkey": "MetaLeft+ShiftLeft+Digit4"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Verrouiller",
+              "icon": "lock",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "execute-command",
+                    "command": "pmset displaysleepnow",
+                    "detached": true,
+                    "isolated": false
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Signature",
+              "icon": "signature",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "inhibit-shortcuts"
+                  },
+                  {
+                    "type": "close-menu"
+                  },
+                  {
+                    "type": "set-clipboard",
+                    "text": "Bonne journée,\nFrank"
+                  },
+                  {
+                    "type": "simulate-hotkey",
+                    "hotkey": "MetaLeft+KeyV"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Téléchargements",
+              "icon": "download",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-file",
+                    "path": "~/Downloads"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Mode sombre",
+              "icon": "dark_mode",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "execute-command",
+                    "command": "osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode'",
+                    "detached": true,
+                    "isolated": false
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "shortcut": "",
+        "root": {
+          "type": "root",
+          "name": "Web",
+          "icon": "public",
+          "iconTheme": "material-symbols-rounded",
+          "children": [
+            {
+              "type": "button",
+              "name": "GitHub",
+              "icon": "code",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-uri",
+                    "uri": "https://github.com"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Mail",
+              "icon": "mail",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-uri",
+                    "uri": "https://mail.google.com"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Agenda",
+              "icon": "calendar_month",
+              "iconTheme": "material-symbols-rounded",
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-uri",
+                    "uri": "https://calendar.google.com"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Retour",
+              "icon": "arrow_back",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 270,
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "open-menu",
+                    "menu": "Accueil"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "shortcut": "CommandOrControl+Shift+Space",
+        "root": {
+          "type": "root",
+          "name": "Fenêtres",
+          "icon": "select_window",
+          "iconTheme": "material-symbols-rounded",
+          "children": [
+            {
+              "type": "button",
+              "name": "Gauche",
+              "icon": "left_panel_open",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 270,
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "simulate-hotkey",
+                    "hotkey": "ControlLeft+AltLeft+ArrowLeft"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Droite",
+              "icon": "right_panel_open",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 90,
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "simulate-hotkey",
+                    "hotkey": "ControlLeft+AltLeft+ArrowRight"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "button",
+              "name": "Plein écran",
+              "icon": "fullscreen",
+              "iconTheme": "material-symbols-rounded",
+              "angle": 0,
+              "selectWorkflow": {
+                "actions": [
+                  {
+                    "type": "simulate-hotkey",
+                    "hotkey": "ControlLeft+AltLeft+Enter"
+                  },
+                  {
+                    "type": "close-menu"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "config": {}
+}

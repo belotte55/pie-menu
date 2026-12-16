@@ -14,13 +14,29 @@ final class Executor {
   init(app: AppController) { self.app = app }
 
   func run(_ actions: [Action]) async {
+    let fake = dryRun || app.testMode
+    var skipped: [String] = []
     for action in actions {
       let type = action["type"] as? String ?? ""
-      NSLog("PieMenu: \(dryRun && !Self.uiOnly.contains(type) ? "[dry-run] " : "")\(type) \(summary(action))")
-      if dryRun && !Self.uiOnly.contains(type) { continue }
+      NSLog("PieMenu: \(fake && !Self.uiOnly.contains(type) ? "[dry-run] " : "")\(type) \(summary(action))")
+      if fake && !Self.uiOnly.contains(type) { skipped.append(describe(action)); continue }
       await perform(type, action)
     }
     app.inhibitShortcuts = false
+    if app.testMode && !skipped.isEmpty { notify("Mode test : rien n'a été exécuté", skipped.joined(separator: "\n")) }
+  }
+
+  /// What an action would have done, for the test mode notification.
+  private func describe(_ a: Action) -> String {
+    let s = { (k: String) in a[k] as? String ?? "" }
+    switch a["type"] as? String ?? "" {
+    case "execute-command": return "Commande : " + s("command")
+    case "open-uri": return "Lien : " + s("uri")
+    case "open-file": return "Ouvrir : " + s("path")
+    case "simulate-hotkey": return "Touches : " + s("hotkey")
+    case "set-clipboard": return "Texte : " + s("text")
+    default: return (a["type"] as? String ?? "") + " " + summary(a)
+    }
   }
 
   // Actions that only drive the menu itself; they still run in dry-run mode.

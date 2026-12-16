@@ -3,6 +3,41 @@ import AppKit
 let kandoDir = FileManager.default.homeDirectoryForCurrentUser
   .appendingPathComponent("Library/Application Support/kando")
 
+/// PieMenu's own file: { piemenuExport, menus: <Kando menus.json>, config: <Kando config.json> }.
+/// PIEMENU_DIR moves it elsewhere (tests, screenshots).
+let configFile = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PIEMENU_DIR"]
+  ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PieMenu").path)
+  .appendingPathComponent("piemenu.json")
+
+/// Creates the config file on first launch, from Kando's files when they exist.
+func ensureConfigFile() {
+  guard !FileManager.default.fileExists(atPath: configFile.path) else { return }
+  func read(_ name: String) -> Any? {
+    (try? Data(contentsOf: kandoDir.appendingPathComponent(name))).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+  }
+  let starter: [String: Any] = ["version": "3.0.1", "menus": [[
+    "shortcut": "Control+Space",
+    "root": ["type": "root", "name": "Accueil", "icon": "home", "iconTheme": "material-symbols-rounded",
+             "activateWorkflow": ["quickSelectKey": "Backspace", "actions": [["type": "close-menu"]]],
+             "children": [["type": "button", "name": "Terminal", "icon": "terminal", "iconTheme": "material-symbols-rounded",
+                           "selectWorkflow": ["actions": [["type": "open-file", "path": "/System/Applications/Utilities/Terminal.app"],
+                                                          ["type": "close-menu"]]]]]],
+  ]]]
+  let doc: [String: Any] = ["piemenuExport": 1, "menus": read("menus.json") ?? starter, "config": read("config.json") ?? [:]]
+  do {
+    try FileManager.default.createDirectory(at: configFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]).write(to: configFile, options: .atomic)
+  } catch {
+    notify("Cannot create (configFile.path)", error.localizedDescription)
+  }
+}
+
+/// The part of the config file under `key`; a bare Kando file is returned whole.
+func configSection(_ json: Any?, _ key: String) -> [String: Any]? {
+  guard let d = json as? [String: Any] else { return nil }
+  return d["piemenuExport"] != nil ? d[key] as? [String: Any] : d
+}
+
 // MARK: Icons
 
 @MainActor
@@ -113,7 +148,7 @@ struct Settings {
 
   init() {}
   init(contentsOf url: URL) {
-    guard let d = (try? Data(contentsOf: url)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any]
+    guard let d = configSection((try? Data(contentsOf: url)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }), "config")
     else { return }
     func num(_ k: String) -> Double? { (d[k] as? NSNumber)?.doubleValue }
     centerDeadZone = CGFloat(num("centerDeadZone") ?? 50)

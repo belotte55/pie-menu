@@ -1,0 +1,104 @@
+import AppKit
+
+// Updates from GitHub releases: the latest release's PieMenu.zip replaces this app, then it relaunches.
+// The repository is public, so no token is needed.
+
+@MainActor
+enum Updater {
+  static let repo = "belotte55/pie-menu"
+  static var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+  /// Newer release found by the last check.
+  static var available: (version: String, zip: URL)?
+  private static var notified: String?
+
+  static func isNewer(_ a: String, than b: String) -> Bool {
+    let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+    for i in 0..<max(x.count, y.count) where (i < x.count ? x[i] : 0) != (i < y.count ? y[i] : 0) {
+      return (i < x.count ? x[i] : 0) > (i < y.count ? y[i] : 0)
+    }
+    return false
+  }
+
+  static func check(manual: Bool) async {
+    do {
+      let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+      let (data, _) = try await URLSession.shared.data(from: url)
+      guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let tag = json["tag_name"] as? String,
+            let assets = json["assets"] as? [[String: Any]],
+            let zip = assets.first(where: { ($0["name"] as? String)?.hasSuffix(".zip") == true })?["browser_download_url"] as? String,
+            let zipURL = URL(string: zip)
+      else { throw URLError(.cannotParseResponse) }
+      let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+      guard isNewer(version, than: current) else {
+        available = nil
+        if manual { alert("PieMenu est à jour", "Version \(current).") }
+        return
+      }
+      available = (version, zipURL)
+      (NSApp.delegate as? AppController)?.updateItem?.title = "Installer la version \(version)…"
+      if manual {
+        if ask("PieMenu \(version) est disponible", "Version installée : \(current). L'app redémarrera.", "Installer") { await install() }
+      } else if notified != version {
+        notified = version
+        notify("PieMenu \(version) est disponible", "Menu PieMenu › Installer la version \(version)…")
+      }
+    } catch {
+      if manual { alert("Vérification impossible", error.localizedDescription) }
+    }
+  }
+
+  static func install() async {
+    guard let (version, zip) = available else { return await check(manual: true) }
+    let app = Bundle.main.bundleURL
+    guard FileManager.default.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
+      return alert("Installation impossible", "Pas le droit d'écrire dans \(app.deletingLastPathComponent().path).")
+    }
+    do {
+      let (file, _) = try await URLSession.shared.download(from: zip)
+      let dir = FileManager.default.temporaryDirectory.appendingPathComponent("piemenu-update-\(version)")
+      try? FileManager.default.removeItem(at: dir)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try run("/usr/bin/ditto", ["-x", "-k", file.path, dir.path])
+      let new = dir.appendingPathComponent("PieMenu.app")
+      guard Bundle(url: new)?.infoDictionary?["CFBundleShortVersionString"] as? String == version else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      // Swap the bundles once this process has quit, then relaunch.
+      let script = """
+        while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
+        rm -rf "$1.old" && mv "$1" "$1.old" && mv "$2" "$1" && rm -rf "$1.old"
+        open "$1"
+        """
+      let p = Process()
+      p.executableURL = URL(fileURLWithPath: "/bin/sh")
+      p.arguments = ["-c", script, "sh", app.path, new.path]
+      try p.run()
+      NSApp.terminate(nil)
+    } catch {
+      alert("Mise à jour impossible", error.localizedDescription)
+    }
+  }
+
+  private static func run(_ tool: String, _ args: [String]) throws {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: tool)
+    p.arguments = args
+    try p.run()
+    p.waitUntilExit()
+    if p.terminationStatus != 0 { throw CocoaError(.fileReadCorruptFile) }
+  }
+
+  private static func alert(_ title: String, _ text: String) {
+    _ = ask(title, text, nil)
+  }
+
+  private static func ask(_ title: String, _ text: String, _ ok: String?) -> Bool {
+    NSApp.activate(ignoringOtherApps: true)
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = text
+    if let ok { a.addButton(withTitle: ok); a.addButton(withTitle: "Plus tard") }
+    return a.runModal() == .alertFirstButtonReturn
+  }
+}

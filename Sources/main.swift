@@ -16,9 +16,11 @@ final class AppController: NSObject, NSApplicationDelegate {
   lazy var executor = Executor(app: self)
   let sounds = Sounds()
   var inhibitShortcuts = false
+  /// Set by the editor's "Tester" button: actions are only described, never run.
+  var testMode = false
 
-  private let menusURL = kandoDir.appendingPathComponent("menus.json")
-  private let configURL = kandoDir.appendingPathComponent("config.json")
+  private let menusURL = configFile
+  private let configURL = configFile
   private var loadedStamp: [Date?] = []
   private var hotKeys: [EventHotKeyRef] = []
   private var hotKeyMenus: [UInt32: Int] = [:]
@@ -26,6 +28,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ note: Notification) {
     installHotKeyHandler()
+    ensureConfigFile()
     reloadIfChanged()
     Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
       MainActor.assumeIsolated { self.reloadIfChanged() }
@@ -34,6 +37,9 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     let args = CommandLine.arguments
     if args.contains("--selftest") { return SelfTest.run(self) }
+    if let i = args.firstIndex(of: "--editor-snapshots"), i + 2 < args.count {
+      return EditorSnapshots.run(dir: args[i + 1], config: args[i + 2])
+    }
     setUpStatusItem()
     // Commands run by PieMenu (e.g. `shortcuts run` sending keystrokes) inherit its Accessibility
     // permission, like they did with Kando: ask for it up front instead of at first failure.
@@ -41,6 +47,10 @@ final class AppController: NSObject, NSApplicationDelegate {
       _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
     }
     if let i = args.firstIndex(of: "--open"), i + 1 < args.count { openMenu(named: args[i + 1]) }
+    if !dryRun {
+      Task { await Updater.check(manual: false) }
+      Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in Task { await Updater.check(manual: false) } }
+    }
   }
 
   // MARK: Loading
@@ -61,7 +71,7 @@ final class AppController: NSObject, NSApplicationDelegate {
       registerHotKeys()
       NSLog("PieMenu: loaded \(menus.count) menus")
     } catch {
-      notify("Cannot read menus.json", error.localizedDescription)  // keep the previous menus
+      notify("Cannot read \(configFile.lastPathComponent)", error.localizedDescription)  // keep the previous menus
     }
   }
 
@@ -78,10 +88,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     }, 1, &spec, nil, nil)
   }
 
+  /// Off while the editor records a shortcut, so the keys reach it instead of opening a menu.
+  var hotKeysSuspended = false {
+    didSet { registerHotKeys() }
+  }
+
   private func registerHotKeys() {
     hotKeys.forEach { UnregisterEventHotKey($0) }
     hotKeys = []
     hotKeyMenus = [:]
+    if hotKeysSuspended { return }
     var seen = Set<String>()
     for (index, menu) in menus.enumerated() where !menu.shortcut.isEmpty && seen.insert(menu.shortcut).inserted {
       guard let (code, mods) = parseAccelerator(menu.shortcut) else {
@@ -100,6 +116,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     guard !inhibitShortcuts, let i = hotKeyMenus[id] else { return }
     if overlay.isVisible { Task { await overlay.close() }; return }  // pressing the shortcut again closes
     reloadIfChanged()
+    testMode = false
     if i < menus.count { overlay.show(menus[i]) }
   }
 
@@ -138,9 +155,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     if overlay.isVisible { overlay.replace(with: menu) } else { overlay.show(menu) }
   }
 
-  @objc func openSettings() {
-    NSWorkspace.shared.open([menusURL], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
-                            configuration: NSWorkspace.OpenConfiguration())
+  @objc func openSettings() { EditorWindow.show(app: self) }
+
+  /// Reloads now (the editor just saved) and opens the menu at `index`.
+  func test(menuAt index: Int) {
+    loadedStamp = []
+    reloadIfChanged()
+    testMode = true
+    if index < menus.count { overlay.show(menus[index]) }
   }
 
   // MARK: Menu bar icon
@@ -149,16 +171,22 @@ final class AppController: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "PieMenu")
     let m = NSMenu()
-    m.addItem(withTitle: "Edit menus.json", action: #selector(openSettings), keyEquivalent: "").target = self
-    m.addItem(withTitle: "Reveal Kando folder", action: #selector(revealFolder), keyEquivalent: "").target = self
-    let login = m.addItem(withTitle: "Open at login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+    m.addItem(withTitle: "Modifier les menus…", action: #selector(openSettings), keyEquivalent: ",").target = self
+    m.addItem(withTitle: "Afficher le fichier de configuration", action: #selector(revealFolder), keyEquivalent: "").target = self
+    updateItem = m.addItem(withTitle: "Rechercher des mises à jour…", action: #selector(checkUpdates), keyEquivalent: "")
+    updateItem?.target = self
+    let login = m.addItem(withTitle: "Ouvrir au démarrage", action: #selector(toggleLogin(_:)), keyEquivalent: "")
     login.target = self
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     m.addItem(.separator())
-    m.addItem(withTitle: "Quit PieMenu", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    m.addItem(withTitle: "Quitter PieMenu", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item.menu = m
     statusItem = item
   }
+
+  var updateItem: NSMenuItem?
+
+  @objc func checkUpdates() { Task { await Updater.check(manual: true) } }
 
   @objc private func revealFolder() { NSWorkspace.shared.activateFileViewerSelecting([menusURL]) }
 

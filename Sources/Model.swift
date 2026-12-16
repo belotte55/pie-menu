@@ -117,7 +117,7 @@ private func fixAngles(_ item: Item) {
 
 func loadMenus(from url: URL) throws -> [Menu] {
   let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
-  let menus = (json as? [String: Any])?["menus"] as? [[String: Any]] ?? []
+  let menus = configSection(json, "menus")?["menus"] as? [[String: Any]] ?? []
   return menus.compactMap { m in
     guard let rootDict = m["root"] as? [String: Any] else { return nil }
     let root = rootDict["type"] as? String == "root" ? parseV2(rootDict) : parseV1(rootDict, isRoot: true)
