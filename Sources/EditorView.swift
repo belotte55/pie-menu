@@ -38,7 +38,14 @@ final class EditorState {
   var menuID: MenuNode.ID?
   /// Submenus opened in the preview, from the root down.
   var path: [ItemNode] = []
-  var selectedID: ItemNode.ID?
+  var selection: Set<ItemNode.ID> = []
+  /// The selected item when there is exactly one.
+  var selectedID: ItemNode.ID? {
+    get { selection.count == 1 ? selection.first : nil }
+    set { selection = newValue.map { [$0] } ?? [] }
+  }
+  static var pasteboard = NSPasteboard.general  // the checks use their own
+  static let pasteboardType = NSPasteboard.PasteboardType("local.piemenu.items")
   var saved = true
   var onTest: (Int) -> Void = { _ in }
   var onImport: () -> Void = {}
@@ -52,6 +59,8 @@ final class EditorState {
   var menu: MenuNode? { doc.menus.first { $0.id == menuID } }
   var parent: ItemNode? { path.last ?? menu?.root }
   var selected: ItemNode? { parent?.children.first { $0.id == selectedID } }
+  /// In menu order.
+  var selectedItems: [ItemNode] { parent?.children.filter { selection.contains($0.id) } ?? [] }
   var firstMenuName: String { doc.menus.first?.root.name ?? "" }
 
   func selectMenu(_ m: MenuNode?) { menuID = m?.id; path = []; selectedID = nil }
@@ -102,18 +111,34 @@ final class EditorState {
     selectedID = item.id
   }
 
-  func duplicate(_ item: ItemNode) {
-    guard let parent, let i = parent.children.firstIndex(where: { $0 === item }) else { return }
-    let copy = item.copy()
-    copy.angle = nil
-    parent.children.insert(copy, at: i + 1)
-    selectedID = copy.id
+  func duplicate(_ items: [ItemNode]) { insert(items.map { $0.copy() }, after: Set(items.map(\.id))) }
+
+  func delete(_ items: [ItemNode]) {
+    guard let parent else { return }
+    parent.children.removeAll { child in items.contains { $0 === child } }
+    selection = []
   }
 
-  func delete(_ item: ItemNode) {
+  func copySelection() {
+    guard !selectedItems.isEmpty, let data = try? JSONSerialization.data(withJSONObject: selectedItems.map(\.json)) else { return }
+    Self.pasteboard.clearContents()
+    Self.pasteboard.setData(data, forType: Self.pasteboardType)
+  }
+
+  /// Into the menu or submenu shown, after the selection.
+  func paste() {
+    guard let data = Self.pasteboard.data(forType: Self.pasteboardType),
+          let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+    insert(items.map(ItemNode.init), after: selection)
+  }
+
+  /// After the last of `ids`, or at the end. Fixed angles are dropped: they would collide with the ones already there.
+  private func insert(_ items: [ItemNode], after ids: Set<ItemNode.ID>) {
     guard let parent else { return }
-    parent.children.removeAll { $0 === item }
-    selectedID = nil
+    items.forEach { $0.angle = nil }
+    let i = parent.children.lastIndex { ids.contains($0.id) } ?? parent.children.count - 1
+    parent.children.insert(contentsOf: items, at: i + 1)
+    selection = Set(items.map(\.id))
   }
 
   func addMenu() {
@@ -380,11 +405,12 @@ struct PieCanvas: View {
         }
         ForEach(Array(parent.children.enumerated()), id: \.element.id) { i, item in
           let preset = Preset.of(item)
-          Node(item: item, symbol: nil, label: item.name, size: 50, selected: item.id == state.selectedID,
+          Node(item: item, symbol: nil, label: item.name, size: 50, selected: state.selection.contains(item.id),
                color: preset.color, folder: preset == .submenu || preset == .openMenu, pinned: item.angle != nil)
             .position(point(c, angles[i], r))
             .onTapGesture(count: 2) { if item.type == "submenu" { state.open(item) } }
             .onTapGesture { state.selectedID = item.id }
+            .highPriorityGesture(TapGesture().modifiers(.command).onEnded { state.selection.formSymmetricDifference([item.id]) })
             .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
             .accessibilityValue(preset.title).accessibilityAddTraits(.isButton)
             .accessibilityAction { state.selectedID = item.id }
@@ -397,7 +423,7 @@ struct PieCanvas: View {
               drag = nil
             })
         }
-        CenterNode(item: parent, selected: state.selectedID == nil)
+        CenterNode(item: parent, selected: state.selection.isEmpty)
           .position(c)
           .onTapGesture { state.selectedID = nil }
         if parent.children.isEmpty {
@@ -406,7 +432,7 @@ struct PieCanvas: View {
             .position(x: c.x, y: c.y + 100)
         }
         HStack {
-          Text("Glisser un élément pour le placer · double-clic pour ouvrir un sous-menu")
+          Text("Glisser pour placer · double-clic pour ouvrir un sous-menu · ⌘-clic pour en sélectionner plusieurs")
             .font(.system(size: 11)).foregroundStyle(Theme.faint)
           Spacer()
           Button { state.addItem() } label: {
@@ -545,7 +571,7 @@ struct ItemList: View {
   let parent: ItemNode
 
   var body: some View {
-    List(selection: $state.selectedID) {
+    List(selection: $state.selection) {
       ForEach(parent.children) { item in
         ItemRow(item: item).tag(item.id)
           .listRowSeparator(.hidden)
@@ -557,15 +583,16 @@ struct ItemList: View {
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .contextMenu(forSelectionType: ItemNode.ID.self) { ids in
-      if let item = parent.children.first(where: { ids.contains($0.id) }) {
-        if item.type == "submenu" { Button("Ouvrir le sous-menu") { state.open(item) } }
-        Button("Dupliquer") { state.duplicate(item) }
-        Button("Supprimer", role: .destructive) { state.delete(item) }
+      let items = parent.children.filter { ids.contains($0.id) }
+      if let item = items.first {
+        if items.count == 1, item.type == "submenu" { Button("Ouvrir le sous-menu") { state.open(item) } }
+        Button("Dupliquer") { state.duplicate(items) }
+        Button("Supprimer", role: .destructive) { state.delete(items) }
       }
     } primaryAction: { ids in
       if let item = parent.children.first(where: { ids.contains($0.id) }), item.type == "submenu" { state.open(item) }
     }
-    .onDeleteCommand { if let s = state.selected { state.delete(s) } }
+    .onDeleteCommand { state.delete(state.selectedItems) }
     .padding(.vertical, 6)
     .overlay { if parent.children.isEmpty { Text("Aucun élément").foregroundStyle(Theme.faint) } }
   }
@@ -750,6 +777,13 @@ struct Inspector: View {
       VStack(alignment: .leading, spacing: 22) {
         if let item = state.selected {
           ItemInspector(state: state, item: item)
+        } else if state.selectedItems.count > 1 {
+          VStack(spacing: 8) {
+            Text("\(state.selectedItems.count) éléments sélectionnés").font(.system(size: 19, weight: .bold, design: .rounded))
+            Text("⌘C pour copier, puis ⌘V dans ce menu ou un autre.\n⌘D pour dupliquer, ⌫ pour supprimer.")
+              .font(.system(size: 12)).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+          }
+          .frame(maxWidth: .infinity).padding(.top, 6)
         } else if let menu = state.menu, state.path.isEmpty {
           MenuInspector(state: state, menu: menu)
         } else if let sub = state.parent {
@@ -854,8 +888,8 @@ struct ItemInspector: View {
       }
     }
     HStack(spacing: 8) {
-      action("Dupliquer", "plus.square.on.square", Theme.dim) { state.duplicate(item) }
-      action("Supprimer", "trash", .red) { state.delete(item) }
+      action("Dupliquer", "plus.square.on.square", Theme.dim) { state.duplicate([item]) }
+      action("Supprimer", "trash", .red) { state.delete([item]) }
     }
     .confirmationDialog("Remplacer le sous-menu ?", isPresented: Binding(
       get: { pendingPreset != nil }, set: { if !$0 { pendingPreset = nil } })) {

@@ -41,7 +41,8 @@ The menu bar icon opens the editor (`Modifier les menus…`), enables "open at l
 
 Menus on the left, a live preview of the menu with its item list below, the selected item on the
 right. Every change is saved within a second; ⌘Z undoes. In the preview: click selects, dragging an
-item fixes its angle, double-click opens a submenu. ⌘N adds an item, ⌘T tests the menu: in test
+item fixes its angle, double-click opens a submenu. ⌘-click (preview or list) selects several items; ⌘C and ⌘V
+copy them within a menu or to another one. ⌘N adds an item, ⌘T tests the menu: in test
 mode nothing runs, a notification lists what would have. Import/export at the bottom left takes a
 PieMenu export or Kando's `menus.json`.
 Items are edited through presets (command, open menu, submenu, hotkey, text, link, file); any other

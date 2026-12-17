@@ -5,7 +5,7 @@ import SwiftUI
 // overlay reloads it on its own), and every save is one step of ⌘Z.
 
 @MainActor
-final class EditorWindow: NSObject, NSWindowDelegate {
+final class EditorWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
   private static var current: EditorWindow?
   static weak var app: AppController?
 
@@ -56,18 +56,38 @@ final class EditorWindow: NSObject, NSWindowDelegate {
     state.onImport = { [weak self] in self?.importFile() }
     Self.installMainMenu()
     undo.flush = { [weak self] in self?.save() }
-    // Delete and ⌘D act on the selected item wherever the focus is (list or preview), except while typing.
-    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-      guard let self, e.window === self.window, !(self.window.firstResponder is NSText),
-            let item = self.state.selected else { return e }
+    // Delete and ⌘D act on the selected items wherever the focus is (list or preview), except while typing.
+    // A click outside a text field ends typing: SwiftUI leaves the focus there, and ⌘C would copy text.
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] e in
+      guard let self, e.window === self.window else { return e }
+      let typing = self.window.firstResponder is NSText
+      if e.type == .leftMouseDown {
+        let hit = self.window.contentView?.superview?.hitTest(e.locationInWindow)
+        if typing, !(hit is NSText), !(hit is NSTextField) { self.window.makeFirstResponder(nil) }
+        return e
+      }
+      let items = self.state.selectedItems
+      guard !typing, !items.isEmpty else { return e }
       let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      if (e.keyCode == 51 || e.keyCode == 117) && mods.isEmpty { self.state.delete(item); return nil }
-      if e.charactersIgnoringModifiers == "d" && mods == .command { self.state.duplicate(item); return nil }
+      if (e.keyCode == 51 || e.keyCode == 117) && mods.isEmpty { self.state.delete(items); return nil }
+      if e.charactersIgnoringModifiers == "d" && mods == .command { self.state.duplicate(items); return nil }
       return e
     }
     window.makeKeyAndOrderFront(nil)
     timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.save() }
+    }
+  }
+
+  // ⌘C and ⌘V reach the window's delegate when no text field takes them.
+  @objc func copy(_ sender: Any?) { state.copySelection() }
+  @objc func paste(_ sender: Any?) { state.paste() }
+
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(copy(_:)): !state.selectedItems.isEmpty
+    case #selector(paste(_:)): state.parent != nil && EditorState.pasteboard.availableType(from: [EditorState.pasteboardType]) != nil
+    default: true
     }
   }
 
@@ -217,6 +237,7 @@ enum EditorSnapshots {
     shot("6-ouvrir-menu", pick("Web"))
     shot("7-nouvel-element") { s in s.addItem() }
     shot("8-nouveau-menu") { s in s.addMenu() }
+    shot("9b-selection-multiple") { s in s.selection = Set(s.doc.menus[0].root.children.prefix(3).map(\.id)) }
     shot("9-angle-fixe") { s in if let i = s.doc.menus[0].root.children.last { s.place(i, at: 135); s.selectedID = i.id } }
     for (name, source, query, colored) in [("10-icones-material", IconPicker.Source.material, "rocket", false),
                                            ("11-icones-sf", .sf, "", false), ("12-icones-marques", .brands, "", true),
@@ -250,6 +271,9 @@ enum EditorSnapshots {
     _ = doc.data
     print("     serialize: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
     let w = EditorWindow(doc: doc)
+    clipboardChecks(w)
+    try! original.write(to: configFile)
+    w.save()  // takes the original back
     w.state.doc.menus[0].root.name = "Renamed"
     w.save()
     let edited = try! Data(contentsOf: configFile)
@@ -284,6 +308,66 @@ enum EditorSnapshots {
     check(m.state.doc.menus[0].root.name == "Kept" && String(decoding: try! Data(contentsOf: configFile), as: UTF8.self).contains("Kept"),
           "undo before the autosave undoes the last edit")
     m.window.close()
+  }
+
+  /// Real ⌘C, menu switch, ⌘V through the app's event queue.
+  static func clipboardChecks(_ w: EditorWindow) {
+    EditorState.pasteboard = NSPasteboard.withUniqueName()
+    defer { EditorState.pasteboard.releaseGlobally(); EditorState.pasteboard = .general }
+    func pump() {
+      let end = Date().addingTimeInterval(0.3)
+      while let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+    }
+    func press(_ key: String, _ code: UInt16) {
+      NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                       windowNumber: w.window.windowNumber, context: nil, characters: key,
+                                       charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!, atStart: false)
+      pump()
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    pump()
+    w.window.makeFirstResponder(nil)
+    let s = w.state, from = s.doc.menus[0].root, to = s.doc.menus[1].root
+    let picked = Array(from.children.prefix(2))  // a submenu with a fixed angle, and a button
+    s.selection = Set(picked.map(\.id))
+    let before = to.children.map(\.id), source = from.children.map(\.id)
+    press("c", 8)
+    s.selectMenu(s.doc.menus[1])
+    press("v", 9)
+    let pasted = Array(to.children.dropFirst(before.count))
+    check(to.children.prefix(before.count).map(\.id) == before && pasted.map(\.name) == picked.map(\.name),
+          "⌘C then ⌘V in another menu adds the items at its end, in order")
+    guard pasted.count == 2 else { return }
+    check(pasted.allSatisfy { $0.angle == nil } && s.selection == Set(pasted.map(\.id)), "pasted items are selected, angles automatic")
+    pasted[0].children[0].name = "changed"
+    check(picked[0].children[0].name != "changed" && from.children.map(\.id) == source, "pasted items are independent of the originals")
+    s.selectMenu(s.doc.menus[0])
+    s.selectedID = source[0]
+    press("v", 9)
+    check(from.children.count == source.count + 2 && from.children[1].name == picked[0].name && from.children[3].id == source[1],
+          "⌘V in the same menu pastes after the selected item")
+    // While typing, ⌘V belongs to the text field; a click on the preview gives it back to the items.
+    func firstField(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(firstField).first }
+    s.selectedID = source[0]
+    pump()
+    let n = from.children.count
+    let field = firstField(w.window.contentView!)
+    w.window.makeFirstResponder(field)
+    check(w.window.firstResponder is NSText, "the name field takes the focus")
+    press("v", 9)
+    check(from.children.count == n, "⌘V while typing does not paste items")
+    let inField = field.map { $0.convert(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil) } ?? .zero
+    for (where_, typing) in [(inField, true), (NSPoint(x: 300, y: 600), false)] {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        NSApp.postEvent(NSEvent.mouseEvent(with: type, location: where_, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: w.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+      }
+      pump()
+      check(w.window.firstResponder is NSText == typing, typing ? "a click in the field keeps the focus there" : "a click on the preview ends typing")
+    }
+    s.selection = Set(from.children[1...2].map(\.id))
+    s.delete(s.selectedItems)
+    check(from.children.map(\.id) == source, "delete removes every selected item")
   }
 
   static func checks() {
