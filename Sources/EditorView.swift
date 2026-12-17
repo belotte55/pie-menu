@@ -111,7 +111,13 @@ final class EditorState {
     selectedID = item.id
   }
 
-  func duplicate(_ items: [ItemNode]) { insert(items.map { $0.copy() }, after: Set(items.map(\.id))) }
+  func duplicate(_ items: [ItemNode]) {
+    guard let parent, let last = items.last, let i = parent.children.firstIndex(where: { $0 === last }) else { return }
+    let copies = items.map { $0.copy() }
+    copies.forEach { $0.angle = nil }
+    parent.children.insert(contentsOf: copies, at: i + 1)
+    selection = Set(copies.map(\.id))
+  }
 
   func delete(_ items: [ItemNode]) {
     guard let parent else { return }
@@ -119,26 +125,31 @@ final class EditorState {
     selection = []
   }
 
+  /// Each item is copied with the angle it is shown at, fixed or not, so that pasting keeps its position.
   func copySelection() {
-    guard !selectedItems.isEmpty, let data = try? JSONSerialization.data(withJSONObject: selectedItems.map(\.json)) else { return }
+    guard let parent, !selectedItems.isEmpty else { return }
+    let items = zip(parent.children, angles(parent)).filter { selection.contains($0.0.id) }.map { item, angle in
+      var d = item.json
+      d["angle"] = angle.rounded().truncatingRemainder(dividingBy: 360)
+      return d
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: items) else { return }
     Self.pasteboard.clearContents()
     Self.pasteboard.setData(data, forType: Self.pasteboardType)
   }
 
-  /// Into the menu or submenu shown, after the selection.
+  /// Into the menu or submenu shown, at the angles the items were copied from. An item whose place is taken by
+  /// a fixed item or the way back becomes automatic, next to it: the overlay ignores a repeated angle.
   func paste() {
-    guard let data = Self.pasteboard.data(forType: Self.pasteboardType),
+    guard let parent, let data = Self.pasteboard.data(forType: Self.pasteboardType),
           let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
-    insert(items.map(ItemNode.init), after: selection)
-  }
-
-  /// After the last of `ids`, or at the end. Fixed angles are dropped: they would collide with the ones already there.
-  private func insert(_ items: [ItemNode], after ids: Set<ItemNode.ID>) {
-    guard let parent else { return }
-    items.forEach { $0.angle = nil }
-    let i = parent.children.lastIndex { ids.contains($0.id) } ?? parent.children.count - 1
-    parent.children.insert(contentsOf: items, at: i + 1)
-    selection = Set(items.map(\.id))
+    let pasted = items.map(ItemNode.init)
+    let taken = (parent.children.map(\.angle) + [parentAngle]).compactMap { $0 }
+    // In order of direction, as in `place`.
+    let all = zip(parent.children, angles(parent)).map { ($0, $1.truncatingRemainder(dividingBy: 360)) } + pasted.map { ($0, $0.angle ?? 0) }
+    for item in pasted { if let a = item.angle, taken.contains(where: { angularDifference($0, a) < 1 }) { item.angle = nil } }
+    parent.children = all.enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }.map(\.element.0)
+    selection = Set(pasted.map(\.id))
   }
 
   func addMenu() {

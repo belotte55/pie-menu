@@ -328,24 +328,28 @@ enum EditorSnapshots {
     pump()
     w.window.makeFirstResponder(nil)
     let s = w.state, from = s.doc.menus[0].root, to = s.doc.menus[1].root
-    let picked = Array(from.children.prefix(2))  // a submenu with a fixed angle, and a button
+    let picked = Array(from.children.prefix(3))  // a submenu and a button with fixed angles, an automatic button
+    func shown(_ items: [ItemNode]) -> [Double] { items.map { i in s.angles(s.parent!)[s.parent!.children.firstIndex { $0 === i }!] } }
+    let positions = shown(picked)
     s.selection = Set(picked.map(\.id))
     let before = to.children.map(\.id), source = from.children.map(\.id)
     press("c", 8)
     s.selectMenu(s.doc.menus[1])
     press("v", 9)
-    let pasted = Array(to.children.dropFirst(before.count))
-    check(to.children.prefix(before.count).map(\.id) == before && pasted.map(\.name) == picked.map(\.name),
-          "⌘C then ⌘V in another menu adds the items at its end, in order")
-    guard pasted.count == 2 else { return }
-    check(pasted.allSatisfy { $0.angle == nil } && s.selection == Set(pasted.map(\.id)), "pasted items are selected, angles automatic")
+    let pasted = s.selectedItems
+    check(to.children.filter { !s.selection.contains($0.id) }.map(\.id) == before && pasted.map(\.name) == picked.map(\.name),
+          "⌘C then ⌘V in another menu adds the items, selected")
+    guard pasted.count == 3 else { return }
+    check(zip(shown(pasted), positions).allSatisfy { angularDifference($0, $1) < 1 }, "pasted items keep their position (\(shown(pasted)))")
     pasted[0].children[0].name = "changed"
     check(picked[0].children[0].name != "changed" && from.children.map(\.id) == source, "pasted items are independent of the originals")
     s.selectMenu(s.doc.menus[0])
     s.selectedID = source[0]
     press("v", 9)
-    check(from.children.count == source.count + 2 && from.children[1].name == picked[0].name && from.children[3].id == source[1],
-          "⌘V in the same menu pastes after the selected item")
+    let copies = s.selectedItems
+    check(from.children.prefix(4).map(\.name) == [0, 0, 1, 1].map { picked[$0].name } && copies.map { $0.angle == nil } == [true, true, false]
+          && Array(shown(picked).prefix(2)) == Array(positions.prefix(2)),
+          "⌘V on fixed items of the same menu puts the copies next to them")
     // While typing, ⌘V belongs to the text field; a click on the preview gives it back to the items.
     func firstField(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(firstField).first }
     s.selectedID = source[0]
@@ -365,7 +369,7 @@ enum EditorSnapshots {
       pump()
       check(w.window.firstResponder is NSText == typing, typing ? "a click in the field keeps the focus there" : "a click on the preview ends typing")
     }
-    s.selection = Set(from.children[1...2].map(\.id))
+    s.selection = Set(copies.map(\.id))
     s.delete(s.selectedItems)
     check(from.children.map(\.id) == source, "delete removes every selected item")
   }
