@@ -884,7 +884,7 @@ struct ItemInspector: View {
       ActionDetail(state: state, item: item, preset: preset)
     }
     Block("Position dans le cercle") {
-      let shown = state.parent.map { p in state.angles(p)[p.children.firstIndex { $0 === item } ?? 0] } ?? 0
+      let shown = state.parent.flatMap { p in zip(p.children, state.angles(p)).first { $0.0 === item }?.1 } ?? 0
       HStack {
         Pills(options: ["Automatique", "Angle fixe"], selected: item.angle == nil ? 0 : 1) { i in
           if i == 0 { item.angle = nil } else { state.place(item, at: ((shown / 15).rounded() * 15).truncatingRemainder(dividingBy: 360)) }

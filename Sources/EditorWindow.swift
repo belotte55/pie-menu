@@ -272,6 +272,7 @@ enum EditorSnapshots {
     print("     serialize: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
     let w = EditorWindow(doc: doc)
     clipboardChecks(w)
+    emptySubmenuChecks(w)
     try! original.write(to: configFile)
     w.save()  // takes the original back
     w.state.doc.menus[0].root.name = "Renamed"
@@ -372,6 +373,26 @@ enum EditorSnapshots {
     s.selection = Set(copies.map(\.id))
     s.delete(s.selectedItems)
     check(from.children.map(\.id) == source, "delete removes every selected item")
+  }
+
+  /// The inspector still draws the selected item once while its menu changes: that crashed when the new one was empty.
+  static func emptySubmenuChecks(_ w: EditorWindow) {
+    func draw() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+    let s = w.state
+    s.addMenu()
+    s.addItem()
+    let sub = s.selected!
+    sub.apply(.submenu, firstMenu: "")
+    draw()
+    s.open(sub)
+    draw()
+    check(s.parent === sub, "opening an empty submenu")
+    s.path = []
+    s.selectedID = sub.id
+    draw()
+    s.delete([sub])
+    draw()
+    check(s.parent?.children.isEmpty == true, "deleting the only item")
   }
 
   static func checks() {
