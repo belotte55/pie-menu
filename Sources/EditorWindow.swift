@@ -395,7 +395,39 @@ enum EditorSnapshots {
     check(s.parent?.children.isEmpty == true, "deleting the only item")
   }
 
+  /// A PNG item: `draw` paints a 40×40 picture.
+  static func picture(_ name: String, _ draw: () -> Void) -> [String: Any] {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+    return ["type": "button", "name": name, "iconTheme": "base64",
+            "icon": "data:image/png;base64," + rep.representation(using: .png, properties: [:])!.base64EncodedString()]
+  }
+
+  static func pictureChecks() {
+    func fill(_ c: NSColor, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { c.setFill(); NSRect(x: x, y: y, width: w, height: h).fill(using: .copy) }
+    let yellow = NSColor(deviceRed: 1, green: 0.8, blue: 0, alpha: 1), blue = NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1)
+    func edge(_ draw: () -> Void) -> [Int]? {
+      Icons.edgeColor(Item(kind: .button, picture("", draw))).map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { Int(($0 * 255).rounded()) } }
+    }
+    check(edge { fill(yellow, 0, 0, 40, 40); fill(blue, 1, 1, 38, 38) } == [255, 204, 0], "a plain edge gives its color")
+    check(edge { fill(yellow, 0, 10, 40, 20); fill(blue, 5, 15, 30, 10) } == [255, 204, 0], "transparent bands of a wide picture are skipped")
+    check(edge { fill(yellow, 0, 0, 40, 40); fill(blue, 39, 20, 1, 1) } == nil, "one different edge pixel: no color")
+    check(edge { yellow.setFill(); NSBezierPath(ovalIn: NSRect(x: 0, y: 0, width: 40, height: 40)).fill() } == nil, "a round picture: no color")
+    check(edge { fill(yellow, 0, 0, 40, 40); fill(.clear, 10, 10, 20, 20) } == nil, "a cut-out logo: no color")
+
+    let item = ItemNode(picture("", {}))
+    item.iconScale = 1.6
+    check(item.copy().iconScale == 1.6, "picture size is kept in the file")
+    item.iconScale = 1
+    check(item.json["iconScale"] == nil && ItemNode(["iconScale": 50]).iconScale == 1.6, "normal size is not written, absurd sizes are limited")
+  }
+
   static func checks() {
+    pictureChecks()
     check(Executor.matches("", "Safari") && Executor.matches("saf", "Safari") && Executor.matches("/^Saf/", "Safari")
           && !Executor.matches("/^saf/", "Safari") && Executor.matches("/^saf/i", "Safari") && !Executor.matches("code", "Safari"),
           "focus-window matching (Kando rules)")

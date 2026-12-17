@@ -527,9 +527,13 @@ struct Node: View {
   var body: some View {
     VStack(spacing: 7) {
       ZStack {
-        Circle().fill(LinearGradient(colors: [color.opacity(selected ? 1 : 0.30), color.opacity(selected ? 0.75 : 0.16)], startPoint: .top, endPoint: .bottom))
-        Circle().strokeBorder(color.opacity(selected ? 1 : 0.55), lineWidth: 1.5)
-        if let item { IconView(item: item, size: size * 0.46, tint: .white) }
+        let edge = item.flatMap { Icons.edgeColor($0.drawable) }
+        if let edge { Circle().fill(Color(nsColor: edge)) } else {
+          Circle().fill(LinearGradient(colors: [color.opacity(selected ? 1 : 0.30), color.opacity(selected ? 0.75 : 0.16)], startPoint: .top, endPoint: .bottom))
+        }
+        // Same proportions as the overlay.
+        if let item { IconView(item: item, size: size * 0.62 * item.iconScale, tint: .white).frame(width: size, height: size).clipShape(Circle()) }
+        Circle().strokeBorder(color.opacity(selected ? 1 : 0.55), lineWidth: selected ? 3 : 1.5)
         if let symbol { Image(systemName: symbol).font(.system(size: size * 0.36, weight: .medium)).foregroundStyle(Theme.dim) }
         if folder {
           Image(systemName: "arrow.up.right").font(.system(size: size * 0.16, weight: .heavy))
@@ -541,6 +545,7 @@ struct Node: View {
         }
       }
       .frame(width: size, height: size)
+      .compositingGroup()  // one shadow for the whole circle, none around the picture inside
       .shadow(color: selected ? color.opacity(0.55) : .black.opacity(0.35), radius: selected ? 16 : 8, y: 3)
       .scaleEffect(selected ? 1.1 : 1)
       HStack(spacing: 3) {
@@ -564,7 +569,7 @@ struct IconView: View {
   var body: some View {
     if let img = Icons.cgImage(item.drawable, side: size, scale: 2) {
       // Glyph icons are drawn white and tinted here; pictures and emoji keep their colors.
-      if ["material-symbols-rounded", "kando", "simple-icons", "sf-symbols", "system", ""].contains(item.iconTheme) {
+      if Icons.glyphThemes.contains(item.iconTheme) {
         Image(decorative: img, scale: 2).renderingMode(.template).resizable().frame(width: size, height: size).foregroundStyle(tint)
       } else {
         Image(decorative: img, scale: 2).resizable().frame(width: size, height: size)
@@ -882,6 +887,13 @@ struct ItemInspector: View {
         }
       }
       ActionDetail(state: state, item: item, preset: preset)
+    }
+    Block("Taille de l'image") {
+      HStack {
+        Slider(value: $item.iconScale, in: Item.iconScales, step: 0.1).accessibilityLabel("Taille de l'image")
+        Text("\(Int((item.iconScale * 100).rounded())) %").font(.system(size: 13, weight: .semibold, design: .rounded))
+          .foregroundStyle(item.iconScale == 1 ? Theme.faint : Theme.text).frame(width: 48, alignment: .trailing)
+      }
     }
     Block("Position dans le cercle") {
       let shown = state.parent.flatMap { p in zip(p.children, state.angles(p)).first { $0.0 === item }?.1 } ?? 0

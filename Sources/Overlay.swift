@@ -433,7 +433,8 @@ final class OverlayView: NSView {
       if let existing = nodes[id] {
         node = existing
       } else {
-        node = NodeLayer(icon: Icons.cgImage(spec.item, side: 2 * NodeLayer.base * 0.62, scale: scale), scale: scale)
+        node = NodeLayer(icon: Icons.cgImage(spec.item, side: 2 * NodeLayer.base * 0.62, scale: scale), scale: scale,
+                         fill: Icons.edgeColor(spec.item)?.cgColor, iconScale: spec.item.iconScale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         node.position = spec.spawn
@@ -544,8 +545,11 @@ final class OverlayView: NSView {
 /// One item: a circle with its icon. Laid out at the center size and scaled down for
 /// children and trail dots, so size changes are smooth transform animations.
 final class NodeLayer: CALayer {
-  private let circle = CALayer()
+  private let shadow = CALayer()
+  private let circle = CALayer()  // clips the icon; its border is drawn over it
   private let icon = CALayer()
+  private let fill: CGColor?
+  private let iconScale: CGFloat
   var home: CGPoint = .zero
 
   static let base: CGFloat = 46  // == Overlay.centerRadius
@@ -565,40 +569,53 @@ final class NodeLayer: CALayer {
     return (fill.cgColor, base.withAlphaComponent(0.7).cgColor)
   }
 
-  init(icon image: CGImage?, scale: CGFloat) {
+  init(icon image: CGImage?, scale: CGFloat, fill: CGColor?, iconScale: Double) {
+    self.fill = fill
+    self.iconScale = iconScale
     super.init()
     let b = Self.base
     bounds = CGRect(x: 0, y: 0, width: 2 * b, height: 2 * b)
+    shadow.frame = bounds
+    shadow.shadowColor = NSColor.black.cgColor
+    shadow.shadowOpacity = 0.35
+    shadow.shadowRadius = 10
+    shadow.shadowOffset = CGSize(width: 0, height: -3)
+    shadow.shadowPath = CGPath(ellipseIn: bounds, transform: nil)
+    addSublayer(shadow)
     circle.frame = bounds
+    circle.masksToBounds = true
     circle.cornerRadius = b
     circle.backgroundColor = Self.bg
     circle.borderWidth = 1.2
     circle.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
-    circle.shadowColor = NSColor.black.cgColor
-    circle.shadowOpacity = 0.35
-    circle.shadowRadius = 10
-    circle.shadowOffset = CGSize(width: 0, height: -3)
-    circle.shadowPath = CGPath(ellipseIn: bounds, transform: nil)
     addSublayer(circle)
 
     icon.contents = image
     icon.contentsGravity = .resizeAspect
     icon.contentsScale = scale
-    addSublayer(icon)
+    circle.addSublayer(icon)
   }
-  override init(layer: Any) { super.init(layer: layer) }
+  override init(layer: Any) {
+    fill = (layer as? NodeLayer)?.fill
+    iconScale = (layer as? NodeLayer)?.iconScale ?? 1
+    super.init(layer: layer)
+  }
   required init?(coder: NSCoder) { fatalError() }
 
   func apply(radius: CGFloat, highlighted: Bool, isCenter: Bool, kind: Overlay.Kind) {
     let s = radius / Self.base
     transform = CATransform3DMakeScale(s, s, 1)
     let colors = Self.palette(kind)
-    circle.backgroundColor = highlighted ? colors.fill : Self.bg
-    circle.borderColor = isCenter ? Self.restBorder : colors.ring
-    circle.borderWidth = isCenter ? 1.2 : 2.5  // scaled down with the node: ~1.5 pt on a child
+    // The center stays dark and its icon small: the white label is there.
+    let fill = isCenter ? nil : fill
+    // A picture that hides the circle shows the hover on the ring instead.
+    let ringHover = highlighted && (fill != nil || iconScale > 1)
+    circle.backgroundColor = fill ?? (highlighted ? colors.fill : Self.bg)
+    circle.borderColor = isCenter ? Self.restBorder : ringHover ? colors.fill : colors.ring
+    circle.borderWidth = isCenter ? 1.2 : ringHover ? 6 : 2.5  // scaled down with the node: ~1.5 pt on a child
     let b = Self.base
     // In the center the icon sits above the label; elsewhere it fills the circle.
-    let side = isCenter ? b * 0.7 : 2 * b * 0.62
+    let side = isCenter ? b * 0.7 : 2 * b * 0.62 * iconScale
     icon.frame = CGRect(x: b - side / 2, y: b - side / 2 + (isCenter ? b * 0.28 : 0), width: side, height: side)
   }
 }

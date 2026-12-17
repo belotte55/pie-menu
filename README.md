@@ -45,6 +45,8 @@ item fixes its angle, double-click opens a submenu. ⌘-click (preview or list) 
 copy them within a menu or to another one, at the same angles. ⌘N adds an item, ⌘T tests the menu: in test
 mode nothing runs, a notification lists what would have. Import/export at the bottom left takes a
 PieMenu export or Kando's `menus.json`.
+Each item's picture can be resized (50 to 160 %, where it fills the circle). When a picture's edge is one
+plain color, the circle takes that color.
 Items are edited through presets (command, open menu, submenu, hotkey, text, link, file); any other
 workflow is shown read-only and kept as is.
 

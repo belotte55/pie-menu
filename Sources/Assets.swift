@@ -76,7 +76,54 @@ enum Icons {
 
   private static var rendered: [String: CGImage] = [:]
 
-  static func clearCache() { cache.removeAll(); rendered.removeAll() }
+  static func clearCache() { cache.removeAll(); rendered.removeAll(); edges.removeAll() }
+
+  /// Themes drawn as white glyphs; the others are pictures and keep their colors.
+  static let glyphThemes: Set = ["material-symbols-rounded", "kando", "simple-icons", "sf-symbols", "system", ""]
+
+  private static var edges: [String: NSColor?] = [:]
+
+  /// The color all around a picture's edge, to fill the circle behind it; nil when the edge is not plain.
+  static func edgeColor(_ item: Item) -> NSColor? {
+    guard !glyphThemes.contains(item.iconTheme) else { return nil }
+    let key = item.iconTheme + "\u{0}" + item.icon
+    if let known = edges[key] { return known }
+    let color = image(item)?.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap(plainEdge)
+    edges.updateValue(color, forKey: key)
+    return color
+  }
+
+  private static func plainEdge(_ img: CGImage) -> NSColor? {
+    let k = min(1, 256 / Double(max(img.width, img.height)))
+    let w = max(1, Int(Double(img.width) * k)), h = max(1, Int(Double(img.height) * k))
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn = px.withUnsafeMutableBytes { buffer -> Bool in
+      guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      ctx.interpolationQuality = .none  // blending would mix the edge with what is inside
+      ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drawn else { return nil }
+    func opaque(_ x: Int, _ y: Int) -> Bool { px[(y * w + x) * 4 + 3] >= 250 }
+    // A picture that is not square is stored with transparent bands on two sides: look inside them.
+    let xs = (0..<w).filter { x in (0..<h).contains { opaque(x, $0) } }
+    let ys = (0..<h).filter { y in (0..<w).contains { opaque($0, y) } }
+    guard let x0 = xs.first, let x1 = xs.last, let y0 = ys.first, let y1 = ys.last,
+          (x0 == 0 && x1 == w - 1) || (y0 == 0 && y1 == h - 1) else { return nil }
+    var lo = [255, 255, 255], hi = [0, 0, 0]
+    for y in y0...y1 {
+      for x in x0...x1 {
+        guard opaque(x, y) else { return nil }  // a cut-out shape would vanish on a circle of its own color
+        guard x == x0 || x == x1 || y == y0 || y == y1 else { continue }
+        for c in 0..<3 { let v = Int(px[(y * w + x) * 4 + c]); lo[c] = min(lo[c], v); hi[c] = max(hi[c], v) }
+      }
+    }
+    guard (0..<3).allSatisfy({ hi[$0] - lo[$0] <= 10 }) else { return nil }  // JPEG noise
+    let mid = (0..<3).map { CGFloat(lo[$0] + hi[$0]) / 510 }
+    return NSColor(deviceRed: mid[0], green: mid[1], blue: mid[2], alpha: 1)
+  }
 
   /// The item's icon rendered once to a bitmap, for use as layer contents.
   static func cgImage(_ item: Item, side: CGFloat, scale: CGFloat) -> CGImage? {

@@ -18,6 +18,9 @@ final class Item {
   let name: String
   let icon: String
   let iconTheme: String
+  /// PieMenu's own key: 1 is the normal size, 1.6 fills the circle.
+  let iconScale: Double
+  static let iconScales = 0.5...1.6
   var angle: Double?
   var select: Workflow?    // buttons
   var open: Workflow?      // submenus, when entered
@@ -29,6 +32,7 @@ final class Item {
     name = d["name"] as? String ?? ""
     icon = d["icon"] as? String ?? ""
     iconTheme = d["iconTheme"] as? String ?? ""
+    iconScale = min(max((d["iconScale"] as? NSNumber)?.doubleValue ?? 1, Self.iconScales.lowerBound), Self.iconScales.upperBound)
     angle = (d["angle"] as? NSNumber)?.doubleValue
   }
 

@@ -25,6 +25,10 @@ final class ItemNode: Identifiable {
   var name: String { get { raw["name"] as? String ?? "" } set { raw["name"] = newValue } }
   var icon: String { get { raw["icon"] as? String ?? "" } set { raw["icon"] = newValue } }
   var iconTheme: String { get { raw["iconTheme"] as? String ?? "" } set { raw["iconTheme"] = newValue } }
+  var iconScale: Double {
+    get { drawable.iconScale }
+    set { raw["iconScale"] = newValue == 1 ? nil : newValue }
+  }
   var type: String { get { raw["type"] as? String ?? "button" } set { raw["type"] = newValue } }
   var angle: Double? {
     get { (raw["angle"] as? NSNumber)?.doubleValue }
